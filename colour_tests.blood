@@ -1,0 +1,41 @@
+namespace edit
+
+fn tones(kind: Kind, lang: str, lines: Vec<str>) -> str {
+    let k = Ink { lex: syntax.start(lang) }
+    let out: Vec<syntax.Span> = []
+    let all = ""
+    for s in lines {
+        k.line(kind, s, mut out)
+        for p in out { if !(p.tone is .Space | .Plain) { all.push("${s[p.start..p.end]}:${p.tone} ") } }
+        all.push("/ ")
+    }
+    all
+}
+
+test "names give the kind of a file" {
+    let (a, _) = kind_of("a.JSON"); assert a is .Json
+    let (b, l) = kind_of("main.rs"); assert b is .Code && l == "rs"
+    let (c, _) = kind_of("notes.md"); assert c is .Markdown
+    let (e, _) = kind_of("x.tsv"); assert e is .Csv
+    let (f, _) = kind_of("letter.docx"); assert f is .Document
+    let (g, m) = kind_of("odd.xyz"); assert g is .Code && m == "generic"
+    let (h, _) = kind_of("README"); assert h is .Text
+}
+
+test "markdown, with code in its fence" {
+    let t = tones(.Markdown, "markdown", ["# Title", "- a `b` **c** [d](e)", "```json", "1", "```", "1"])
+    assert t.contains("# Title:Tone.Keyword") && t.contains("`b`:Tone.StringLit") && t.contains("**c**:Tone.Constant") && t.contains("[d]:Tone.Function")
+    assert t.contains("1:Tone.Number / ```:Tone.Comment / / ")
+}
+
+test "the state is the same however a line is reached" {
+    let text = ""
+    for i in 0..1200 { text.push(if i == 100 { "/* open\n" } else if i == 900 { "close */ let x = 1\n" } else { "let a = 1 // $i\n" }) }
+    let d = Doc.new(move text)
+    let c = Colours.new(.Code, "rs")
+    let far = c.at(d, 700)
+    c.cut(0)
+    let near = c.at(d, 130)
+    assert far.lex.state() is .BlockComment { .. } && near.lex.state() is .BlockComment { .. }
+    assert c.at(d, 1000).lex.state() is .Normal
+}

@@ -1,0 +1,177 @@
+/// Which part of a line has which colour. Code goes through Blood's own `syntax` library;
+/// Markdown is read here, with the code in its fences given back to that library.
+namespace edit
+
+@derive(Copy, Eq)
+pub enum Kind { Text, Code, Json, Markdown, Csv, Document }
+
+/// What must be known at the start of a line.
+@derive(Copy, Eq)
+pub struct Ink { pub lex: syntax.Lexer, pub fence: u8 = 0 }
+
+const EVERY: u64 = 128
+/// Lines longer than this have no colours, so that a file in one line stays quick.
+const LONGEST: u64 = 20000
+
+/// The colours of a file, with the state kept at every 128th line.
+pub struct Colours { pub kind: Kind, pub lang: str, pub marks: Vec<Ink> = [] }
+
+pub fn Colours.new(kind: Kind, lang: str) -> Colours {
+    Colours { kind, lang: lang.clone(), marks: [Ink { lex: syntax.start(lang) }] }
+}
+
+/// The kind of a file by its name, and the name that `syntax` has for its language.
+pub fn kind_of(name: str) -> (Kind, str) {
+    let low = std.text.ascii_lower_str(name)
+    let ext = match std.bytes.rfind_byte(low, '.') { .Some(p) => low[p + 1..low.len()].clone(), .None => "" }
+    match ext {
+        "json" | "geojson" | "webmanifest" | "ipynb" => (.Json, "json"),
+        "jsonl" | "ndjson" | "jsonc" | "json5" | "map" => (.Code, "json"),
+        "md" | "markdown" | "mdx" => (.Markdown, "markdown"),
+        "csv" | "tsv" | "tab" => (.Csv, ""),
+        "doc" | "docx" | "rtf" | "odt" | "webarchive" => (.Document, ""),
+        "txt" | "text" | "log" | "srt" | "vtt" => (.Text, ""),
+        "" => match low {
+            "makefile" | "dockerfile" | "gemfile" | "rakefile" => (.Code, "generic"),
+            ".zshrc" | ".bashrc" | ".profile" => (.Code, "bash"),
+            _ => (.Text, ""),
+        },
+        "zshrc" | "bashrc" | "zprofile" | "bash_profile" | "zsh" | "command" => (.Code, "bash"),
+        "mjs" | "cjs" | "vue" | "svelte" => (.Code, "js"),
+        "ini" | "conf" | "cfg" | "env" | "gitignore" | "gitconfig" | "editorconfig" | "properties" | "lock" => (.Code, "toml"),
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" | "mm" | "metal" | "cs" | "java" | "glsl" | "wgsl" => (.Code, "c"),
+        "patch" => (.Code, "diff"),
+        _ => (.Code, if syntax.lang_from_name(ext) is .Plain { "generic" } else { ext }),
+    }
+}
+
+/// What starts a comment in this file, or nothing.
+pub fn comment_of(name: str, kind: Kind) -> str {
+    if !(kind is .Code) { return "" }
+    let (_, lang) = kind_of(name_of(name))
+    match lang {
+        "py" | "bash" | "sh" | "toml" | "yaml" | "yml" | "generic" => "#",
+        "sql" => "--",
+        "json" | "diff" => "",
+        _ => "//",
+    }
+}
+
+/// Colours one line and goes on to the state of the next.
+pub fn Ink.line(mut k: Ink, kind: Kind, s: str, mut out: Vec<syntax.Span>) {
+    out.clear()
+    if s.len() > LONGEST { return }
+    match kind {
+        .Code | .Json => syntax.lex_line(mut k.lex, s, mut out),
+        .Markdown => k.markdown(s, mut out),
+        _ => (),
+    }
+}
+
+fn span(mut out: Vec<syntax.Span>, start: u64, end: u64, tone: syntax.Tone) { if end > start { out.push(syntax.Span { start, end, tone }) } }
+
+fn blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+fn Ink.markdown(mut k: Ink, s: str, mut out: Vec<syntax.Span>) {
+    let n = s.len()
+    let a: u64 = 0
+    while a < n && blank(s.byte(a)) { a += 1 }
+    if a + 2 < n && (s.byte(a) == '`' || s.byte(a) == '~') && s.byte(a + 1) == s.byte(a) && s.byte(a + 2) == s.byte(a) {
+        if k.fence == 0 {
+            k.fence = s.byte(a)
+            let from = a
+            while from < n && s.byte(from) == k.fence { from += 1 }
+            let to = from
+            while to < n && !blank(s.byte(to)) && s.byte(to) != '{' { to += 1 }
+            k.lex = syntax.start(s[from..to])
+        } else if k.fence == s.byte(a) { k.fence = 0 }
+        span(mut out, 0, n, .Comment)
+        return
+    }
+    if k.fence != 0 { syntax.lex_line(mut k.lex, s, mut out); return }
+    if a >= n { return }
+    let c = s.byte(a)
+    if c == '#' {
+        let h = a
+        while h < n && s.byte(h) == '#' { h += 1 }
+        if h - a <= 6 && (h == n || s.byte(h) == ' ') { span(mut out, 0, n, .Keyword); return }
+    }
+    if c == '>' { span(mut out, 0, n, .Comment); return }
+    let i = a
+    if (c == '-' || c == '*' || c == '+') && a + 1 < n && s.byte(a + 1) == ' ' { span(mut out, a, a + 1, .Operator); i = a + 2 }
+    else if c >= '0' && c <= '9' {
+        let d = a
+        while d < n && s.byte(d) >= '0' && s.byte(d) <= '9' { d += 1 }
+        if d + 1 < n && (s.byte(d) == '.' || s.byte(d) == ')') && s.byte(d + 1) == ' ' { span(mut out, a, d + 1, .Operator); i = d + 2 }
+    }
+    while i < n {
+        let b = s.byte(i)
+        if b == '\\' { i += 2; continue }
+        if b == '`' {
+            if close(s, i + 1, '`') is .Some(e) { span(mut out, i, e + 1, .StringLit); i = e + 1; continue }
+        } else if (b == '*' || b == '_') && i + 1 < n && (i == 0 || b == '*' || !word_byte(s.byte(i - 1))) {
+            let two: u64 = if s.byte(i + 1) == b { 2 } else { 1 }
+            if i + two < n && !blank(s.byte(i + two)) && close(s, i + two, b) is .Some(e) {
+                let end = min(n, e + two)
+                span(mut out, i, end, .Constant)
+                i = end
+                continue
+            }
+        } else if b == '[' {
+            if close(s, i + 1, ']') is .Some(e) && e + 1 < n && s.byte(e + 1) == '(' {
+                if close(s, e + 2, ')') is .Some(z) { span(mut out, i, e + 1, .Function); span(mut out, e + 1, z + 1, .Comment); i = z + 1; continue }
+            }
+        }
+        i += 1
+    }
+}
+
+fn close(s: str, from: u64, c: u8) -> Option<u64> {
+    if from >= s.len() { return .None }
+    let p = std.bytes.find_byte(s, from, s.len(), c)
+    if p < s.len() { .Some(p) } else { .None }
+}
+
+pub fn word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128 }
+
+/// The state at the start of a line. Far from the part that is known it starts afresh a little
+/// above the line, and `fill` corrects that when nobody types.
+pub fn Colours.at(mut c: Colours, d: Doc, line: u64) -> Ink {
+    if c.kind is .Text | .Csv | .Document { return c.marks[0] }
+    let known = (c.marks.len() - 1) * EVERY
+    if line > known + 4000 {
+        let k = c.marks[0]
+        c.go(d, mut k, line - EVERY, line)
+        return k
+    }
+    while (c.marks.len() - 1) * EVERY + EVERY <= line { c.more(d) }
+    let m = line / EVERY
+    let k = c.marks[m]
+    c.go(d, mut k, m * EVERY, line)
+    k
+}
+
+fn Colours.go(c: Colours, d: Doc, mut k: Ink, from: u64, to: u64) {
+    let none: Vec<syntax.Span> = []
+    for i in from..min(to, d.lines) { k.line(c.kind, d.line(i), mut none) }
+}
+
+fn Colours.more(mut c: Colours, d: Doc) {
+    let m = c.marks.len() - 1
+    let k = c.marks[m]
+    c.go(d, mut k, m * EVERY, (m + 1) * EVERY)
+    c.marks.push(k)
+}
+
+/// Reads on towards `line`, a part at a time. Whether there is more to read.
+pub fn Colours.fill(mut c: Colours, d: Doc, line: u64) -> bool {
+    if c.kind is .Text | .Csv | .Document { return false }
+    for _ in 0..16 {
+        if c.marks.len() * EVERY > line { return false }
+        c.more(d)
+    }
+    c.marks.len() * EVERY <= line
+}
+
+/// Forgets what follows a line that has changed.
+pub fn Colours.cut(mut c: Colours, line: u64) { c.marks.truncate(line / EVERY + 1) }

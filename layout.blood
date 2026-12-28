@@ -1,0 +1,198 @@
+/// Where the characters of a line stand on the screen: tabs, wide characters, wrapped rows, and
+/// the columns of a table.
+namespace edit
+
+/// One character as a person sees it: its bytes, its column on the screen and its width there.
+@derive(Copy, Eq)
+pub struct Glyph { pub at: u64, pub end: u64, pub x: u64, pub w: u64, pub kind: GlyphKind }
+
+@derive(Copy, Eq)
+pub enum GlyphKind { Text, Tab, Control, Bar, Hidden }
+
+pub const TAB: u64 = 4
+const GAP: u64 = 3
+
+/// How a file of columns is laid out. `cut` is 0 when the file is shown as plain text.
+pub struct Table { pub cut: u8 = 0, pub widths: Vec<u64> = [] }
+
+/// Goes through a line from left to right.
+@derive(Copy)
+pub struct Walk { pub at: u64, pub x: u64 = 0, pub field: u64 = 0, pub left: u64 = 0, pub quoted: bool = false }
+
+/// The end and the width of the character at `at`.
+pub fn char_at(s: str, at: u64) -> (u64, u64) {
+    let b = s.byte(at)
+    if b < 128 && (at + 1 >= s.len() || s.byte(at + 1) < 128) { return (at + 1, 1) }
+    let c = s.cluster_at(at)
+    (c.end, ui.tokens.cluster_width_with(s, at, c.end, .Unicode))
+}
+
+pub fn Walk.next(mut w: Walk, s: str, t: Table) -> Glyph {
+    let at = w.at
+    let b = s.byte(at)
+    if t.cut != 0 {
+        if b == '"' { w.quoted = !w.quoted }
+        if b == t.cut && !w.quoted {
+            // The column ends here, however short its text is.
+            let wide: u64 = if w.field < t.widths.len() { t.widths[w.field] } else { w.x - w.left }
+            let bar = w.left + wide + 1
+            w = Walk { at: at + 1, x: w.left + wide + GAP, field: w.field + 1, left: w.left + wide + GAP }
+            return Glyph { at, end: at + 1, x: bar, w: 1, kind: .Bar }
+        }
+        let (end, n) = if b < ' ' { (at + 1, 1u64) } else { char_at(s, at) }
+        w.at = end
+        let wide: u64 = if w.field < t.widths.len() { t.widths[w.field] } else { std.u32.MAX.to_u64() }
+        if w.x + n > w.left + wide { return Glyph { at, end, x: w.left + wide, w: 0, kind: .Hidden } }
+        let g = Glyph { at, end, x: w.x, w: n, kind: if b < ' ' { .Control } else { .Text } }
+        w.x += n
+        return g
+    }
+    if b == '\t' {
+        let n = TAB - w.x % TAB
+        let g = Glyph { at, end: at + 1, x: w.x, w: n, kind: .Tab }
+        w.at = at + 1
+        w.x += n
+        return g
+    }
+    if b < ' ' || b == 127 {
+        let g = Glyph { at, end: at + 1, x: w.x, w: 1, kind: .Control }
+        w.at = at + 1
+        w.x += 1
+        return g
+    }
+    let (end, n) = char_at(s, at)
+    let g = Glyph { at, end, x: w.x, w: n, kind: .Text }
+    w.at = end
+    w.x += n
+    g
+}
+
+/// Whether each byte of `s[from..to]` takes one cell: then nothing has to be counted.
+fn even(s: str, from: u64, to: u64, t: Table) -> bool {
+    t.cut == 0 && to <= s.len() && from <= to && s.is_char_boundary(to) && s[from..to].is_ascii() && std.bytes.find_byte(s, from, to, '\t') >= to
+        && (to == s.len() || s.byte(to) < 128)
+}
+
+/// The column of a byte of the line, counted from `from`.
+pub fn x_of(s: str, from: u64, byte: u64, t: Table) -> u64 {
+    if even(s, from, byte, t) { return byte - from }
+    let w = Walk { at: from }
+    while w.at < byte && w.at < s.len() {
+        let g = w.next(s, t)
+        if g.end > byte { return g.x }
+    }
+    w.x
+}
+
+/// The byte whose character stands at a column, or the end of the row.
+pub fn byte_at(s: str, from: u64, to: u64, x: u64, t: Table) -> u64 {
+    if from + x < to && even(s, from, from + x, t) { return from + x }
+    let w = Walk { at: from }
+    while w.at < to {
+        let g = w.next(s, t)
+        if g.kind is .Hidden { continue }
+        if x < g.x + g.w { return g.at }
+    }
+    to
+}
+
+/// The characters of `s[from..to]` that are seen between the columns `left` and `right`.
+pub fn seen(s: str, from: u64, to: u64, left: u64, right: u64, t: Table, mut out: Vec<Glyph>) {
+    out.clear()
+    let w = if left > 0 && from + left < to && even(s, from, from + left, t) { Walk { at: from + left, x: left } } else { Walk { at: from } }
+    while w.at < to {
+        let g = w.next(s, t)
+        if g.x >= right { break }
+        if g.x + g.w > left { out.push(g) }
+    }
+}
+
+/// Where the rows of a wrapped line start. A row ends after a space when it has one.
+pub fn rows_of(s: str, wide: u64, mut out: Vec<u64>) {
+    out.clear()
+    out.push(0)
+    if s.len() <= wide && !s.contains("\t") && s.is_ascii() { return }
+    let start: u64 = 0
+    let gap: u64 = 0
+    let w = Walk { at: 0 }
+    let none = Table {}
+    while w.at < s.len() {
+        let g = w.next(s, none)
+        if g.x + g.w > wide && g.at > start {
+            start = if gap > start { gap } else { g.at }
+            out.push(start)
+            w = Walk { at: start }
+            continue
+        }
+        if g.kind is .Text && s.byte(g.at) == ' ' { gap = g.end }
+    }
+}
+
+pub fn row_of(rows: Vec<u64>, byte: u64) -> u64 {
+    let r: u64 = 0
+    while r + 1 < rows.len() && rows[r + 1] <= byte { r += 1 }
+    r
+}
+
+pub fn after(s: str, at: u64) -> u64 { if at >= s.len() { s.len() } else { let (e, _) = char_at(s, at); e } }
+
+pub fn before(s: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    // A plain letter never belongs to the character before it, so the search starts at one.
+    let k = at - 1
+    while k > 0 && s.byte(k) >= 128 { k -= 1 }
+    loop {
+        let (e, _) = char_at(s, k)
+        if e >= at { return k }
+        k = e
+    }
+}
+
+/// The widths of the columns of the given lines: each as wide as its longest text, and at most
+/// `most` columns, but for the field `open`, which may be longer.
+pub fn widen(mut t: Table, s: str, most: u64, open: Option<u64>) {
+    let w = Walk { at: 0 }
+    let none = Table { cut: t.cut }
+    let i: u64 = 0
+    let start: u64 = 0
+    while w.at < s.len() {
+        let g = w.next(s, none)
+        if g.kind is .Bar { keep(mut t, i, g.x - 1 - start, most, open); i += 1; start = w.left }
+    }
+    keep(mut t, i, w.x - start, most, open)
+}
+
+fn keep(mut t: Table, i: u64, wide: u64, most: u64, open: Option<u64>) {
+    let room = if open is .Some(k) && k == i { most * 4 } else { most }
+    let n = max(1, min(wide, room))
+    if i < t.widths.len() { if n > t.widths[i] { t.widths[i] = n } } else { t.widths.push(n) }
+}
+
+/// Which field of a line a byte is in, and where that field starts and ends.
+pub fn field_at(s: str, cut: u8, byte: u64) -> (u64, u64, u64) {
+    let i: u64 = 0
+    let start: u64 = 0
+    let quoted = false
+    for k in 0..s.len() {
+        let b = s.byte(k)
+        if b == '"' { quoted = !quoted }
+        if b == cut && !quoted {
+            if k >= byte { return (i, start, k) }
+            i += 1
+            start = k + 1
+        }
+    }
+    (i, start, s.len())
+}
+
+/// The sign that parts the columns: the one that the first line has most of.
+pub fn sniff(s: str) -> u8 {
+    let best: u8 = ','
+    let most: u64 = 0
+    let signs: [u8; 4] = [',', '\t', ';', '|']
+    for i in 0..4 {
+        let n = std.bytes.count_byte(s, signs[i])
+        if n > most { most = n; best = signs[i] }
+    }
+    best
+}

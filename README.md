@@ -1,0 +1,37 @@
+# edit
+
+A small, fast text editor for the terminal, written in Blood 0.0.25.
+
+    edit notes.md        open a file
+    edit +120 main.rs    open it at line 120
+    edit main.rs:120     the same
+    edit                 start a new text
+
+It opens code, JSON, text, Markdown, CSV and TSV. From DOC, DOCX, RTF and ODT it shows the words;
+a save makes a new `.txt` file and the document stays as it is. F1 shows the keys.
+
+## Build and test
+
+    blood test                                  unit, random and regression tests
+    blood build -o ~/.local/bin/edit            the program
+    python3 -I tests/real.py ~/.local/bin/edit  the real program in a pseudo-terminal
+    python3 -I tests/speed.py ~/.local/bin/edit start time, key time, memory
+
+## Parts
+
+| File | What it does |
+|---|---|
+| `doc.blood` | the text: chunks of lines, edits, undo, search |
+| `layout.blood` | columns, tabs, wide characters, wrapping, tables |
+| `colour.blood` | the kind of a file, colours, Markdown |
+| `app.blood` | what each key and mouse action does; no disk and no terminal |
+| `draw.blood` | the screen |
+| `file.blood` | open, save, documents, clipboard |
+| `main.blood` | arguments and the main loop |
+
+## Limits
+
+- A save puts a new file in the place of the old one. Rights and links stay; Finder tags and hard links do not.
+- UTF-16 and files that are not text are refused.
+- A quoted CSV cell with a line break in it shows as two rows.
+- Lines over 20,000 bytes have no colours, and lines over 100,000 bytes do not wrap.

@@ -1,0 +1,158 @@
+namespace edit
+
+fn open(text: str, name: str) -> App { App.new(text.clone(), name, name) }
+
+fn press(mut a: App, keys: str) { for c in keys.chars() { let _ = a.key(c, 0) } }
+fn ctrl(mut a: App, c: u8) { let _ = a.key(c.to_u32(), terminal.MOD_CTRL) }
+fn hit(mut a: App, code: u32) { let _ = a.key(code, 0) }
+fn all(a: App) -> str { a.doc.whole() }
+
+test "typing comes back a word at a time" {
+    let a = open("", "a.txt")
+    press(mut a, "one two")
+    assert all(a) == "one two" && a.cur == Pos { line: 0, col: 7 }
+    ctrl(mut a, 'z')
+    assert all(a) == "one "
+    ctrl(mut a, 'z'); ctrl(mut a, 'z')
+    assert all(a) == "" && !(a.doc.dirty() && all(a) != "")
+    ctrl(mut a, 'y'); ctrl(mut a, 'y'); ctrl(mut a, 'y')
+    assert all(a) == "one two"
+}
+
+test "Return keeps the indent and opens a block" {
+    let a = open("  fn x() {}", "a.rs")
+    a.indent = 2
+    a.cur = Pos { line: 0, col: 10 }
+    hit(mut a, KEY_ENTER)
+    assert all(a) == "  fn x() {\n    \n  }" && a.cur == Pos { line: 1, col: 4 }
+    hit(mut a, KEY_BACKSPACE)
+    assert a.cur == Pos { line: 1, col: 2 }
+}
+
+test "indent, comment and move lines" {
+    let a = open("a\n\nb\n", "a.py")
+    ctrl(mut a, 'a')
+    hit(mut a, KEY_TAB)
+    assert all(a) == "    a\n\n    b\n"
+    let _ = a.key(KEY_TAB, terminal.MOD_SHIFT)
+    assert all(a) == "a\n\nb\n"
+    ctrl(mut a, '/')
+    assert all(a) == "# a\n\n# b\n"
+    ctrl(mut a, '/')
+    assert all(a) == "a\n\nb\n"
+    a.mark = .None
+    a.cur = Pos { line: 0, col: 1 }
+    let _ = a.key(KEY_DOWN, terminal.MOD_ALT)
+    assert all(a) == "\na\nb\n" && a.cur == Pos { line: 1, col: 1 }
+}
+
+test "cut, copy, paste and duplicate" {
+    let a = open("one\ntwo", "a.txt")
+    ctrl(mut a, 'x')
+    assert all(a) == "two" && a.clip == "one\n"
+    a.paste("x\r\ny")
+    assert all(a) == "x\nytwo"
+    ctrl(mut a, 'd')
+    assert all(a) == "x\nytwo\nytwo"
+    ctrl(mut a, 'k')
+    assert all(a) == "x\nytwo"
+}
+
+test "search and replace" {
+    let a = open("cat dog Cat", "a.txt")
+    ctrl(mut a, 'f'); press(mut a, "cat")
+    assert a.range() is .Some(r) && r == (Pos { line: 0, col: 0 }, Pos { line: 0, col: 3 })
+    assert a.note == "Match 1 of 2"
+    hit(mut a, KEY_ENTER)
+    assert a.note == "Match 2 of 2" && a.cur.col == 11
+    hit(mut a, KEY_ENTER)
+    assert a.cur.col == 3
+    hit(mut a, KEY_ESCAPE)
+    a.mark = .None
+    ctrl(mut a, 'r'); press(mut a, "cat"); hit(mut a, KEY_ENTER); press(mut a, "cow"); hit(mut a, KEY_ENTER)
+    assert all(a) == "cow dog cow"
+    ctrl(mut a, 'z')
+    assert all(a) == "cat dog Cat"
+}
+
+test "JSON is laid out, and a fault is shown at its line" {
+    let a = open("{\"b\":1.50,\"a\":[1,2]}\n", "a.json")
+    ctrl(mut a, 'j')
+    assert all(a) == "{\n  \"b\": 1.50,\n  \"a\": [\n    1,\n    2\n  ]\n}\n"
+    let b = open("{\n  \"a\": 1\n  \"b\": 2\n}", "a.json")
+    ctrl(mut b, 'j')
+    assert b.bad && b.cur.line == 2
+}
+
+test "a table moves by cells and adds a row" {
+    let a = open("name,age\nAnn,7\n", "a.csv")
+    assert a.table.cut == ','
+    hit(mut a, KEY_TAB)
+    assert a.range() is .Some(r) && r == (Pos { line: 0, col: 5 }, Pos { line: 0, col: 8 })
+    hit(mut a, KEY_ENTER)
+    assert a.range() is .Some(q) && q == (Pos { line: 1, col: 4 }, Pos { line: 1, col: 5 })
+    press(mut a, "8")
+    hit(mut a, KEY_ENTER)
+    assert all(a) == "name,age\nAnn,8\n,\n"
+}
+
+test "up and down keep the column over wrapped rows" {
+    let a = open("aaaa bbbb cccc\nx\nlong enough", "a.txt")
+    a.cols = 30
+    a.cols = a.gutter() + 26
+    a.cur = Pos { line: 0, col: 9 }
+    hit(mut a, KEY_DOWN); hit(mut a, KEY_DOWN)
+    assert a.cur == Pos { line: 2, col: 9 }
+}
+
+test "the view follows, and a click finds its letter" {
+    let text = ""
+    for i in 0..500 { text.push("line $i\n") }
+    let a = open(text, "a.txt")
+    ctrl(mut a, 'g'); press(mut a, "300"); hit(mut a, KEY_ENTER)
+    assert a.cur.line == 299 && a.top.line < 299 && a.top.line + a.high() > 299
+    a.mouse(terminal.MOUSE_PRESS, 0, a.gutter() + 2, 3, 0, 0)
+    assert a.cur == Pos { line: a.top.line + 3, col: 2 }
+    let _ = a.key(KEY_END, terminal.MOD_CTRL)
+    assert a.cur.line == 500
+}
+
+/// Any keys in any order: no crash, the cursor stays in the text, and undo ends at the first text.
+test "any keys keep the cursor in the text" (seed: u64) {
+    let names: Vec<str> = ["a.rs", "a.csv", "a.txt", "a.json"]
+    let first = "ab,cd é日\n\tx {}\n\n\"q,r\",last\n"
+    let a = open(first, names[seed % 4])
+    a.cols = 34; a.rows = 8
+    let codes: Vec<u32> = [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_ENTER, KEY_TAB, KEY_BACKSPACE, KEY_DELETE, KEY_ESCAPE, 'a', 'b', ',', ' ', '{', 0x65E5, 'z', 'x', 'd', 'k', '/', 'f', 'j', 'e', 't', 'n', 'p']
+    let r = seed * 31 + 7
+    for _ in 0..600 {
+        r = (r * 1103515245 + 12345) % 2147483648
+        let code = codes[(r / 13) % codes.len()]
+        let m = (r / 1000) % 10
+        let mods: u8 = if m < 6 { 0 } else if m == 6 { terminal.MOD_SHIFT } else if m == 7 { terminal.MOD_ALT } else { terminal.MOD_CTRL }
+        let _ = a.key(code, mods)
+        if m == 3 { a.mouse(((r / 77) % 6).to_u8(), 0, (r / 5) % 40, (r / 9) % 9, 0, r) }
+        assert a.cur.line < a.doc.lines && a.cur.col <= a.doc.len_of(a.cur.line)
+        assert a.doc.line(a.cur.line).is_char_boundary(a.cur.col)
+        assert a.top.line < max(a.doc.lines, 2)
+    }
+    while a.doc.undo_one() is .Some(_) {}
+    assert all(a) == first
+}
+
+test "the keys have the numbers of the terminal library" {
+    assert KEY_LEFT == terminal.KEY_LEFT
+    assert KEY_RIGHT == terminal.KEY_RIGHT
+    assert KEY_UP == terminal.KEY_UP
+    assert KEY_DOWN == terminal.KEY_DOWN
+    assert KEY_HOME == terminal.KEY_HOME
+    assert KEY_END == terminal.KEY_END
+    assert KEY_PAGE_UP == terminal.KEY_PAGE_UP
+    assert KEY_PAGE_DOWN == terminal.KEY_PAGE_DOWN
+    assert KEY_ENTER == terminal.KEY_ENTER
+    assert KEY_TAB == terminal.KEY_TAB
+    assert KEY_BACKSPACE == terminal.KEY_BACKSPACE
+    assert KEY_DELETE == terminal.KEY_DELETE
+    assert KEY_ESCAPE == terminal.KEY_ESCAPE
+    assert KEY_F1 == terminal.KEY_F1
+}

@@ -1,0 +1,817 @@
+/// The editor without a terminal and without a disk: what each key does to the text, the
+/// cursor and the view. What it needs from outside it asks for with an `Act`.
+namespace edit
+
+pub enum Act { None, Quit, Save { path: str, sure: bool }, Copy, Paste, Check }
+
+@derive(Copy, Eq)
+pub enum Mode { Edit, Find, From, To, Line, Name, Help, AskQuit, AskDisk, AskExists }
+
+/// What the last change was, so that typing is taken back a word at a time.
+@derive(Copy, Eq)
+pub enum Last { Other, Type, Space, Erase }
+
+pub struct App {
+    pub doc: Doc
+    pub colours: Colours
+    pub table: Table = Table {}
+    pub kind: Kind
+    /// The path to save to, empty for a text without a name yet.
+    pub path: str
+    /// The first save asks for a name: a document gives its text only, and an old encoding changes.
+    pub ask_name: bool = false
+    pub cur: Pos = Pos {}
+    pub mark: Option<Pos> = .None
+    /// The column that up and down keep to.
+    pub goal: Option<u64> = .None
+    /// The first row that is seen: a line and a row of it.
+    pub top: Pos = Pos {}
+    pub left: u64 = 0
+    pub wrap: bool = false
+    pub cols: u64 = 80
+    pub rows: u64 = 24
+    pub mode: Mode = Mode.Edit
+    pub input: str = ""
+    pub query: str = ""
+    pub from: str = ""
+    pub note: str = ""
+    pub bad: bool = false
+    pub clip: str = ""
+    pub last: Last = Last.Other
+    pub indent: u64 = 4
+    pub tabs: bool = false
+    pub comment: str = ""
+    pub click: Pos = Pos {}
+    pub click_ns: u64 = 0
+    pub home: Pos = Pos {}
+}
+
+pub fn App.new(move text: str, path: str, name: str) -> App {
+    let (kind, lang) = kind_of(name_of(name))
+    let d = Doc.new(move text)
+    let a = App { doc: move d, colours: Colours.new(kind, lang), kind, path: path.clone(), comment: comment_of(name, kind).clone() }
+    a.wrap = kind is .Text | .Markdown | .Document
+    if kind is .Csv {
+        a.table.cut = if name.ends_with(".tsv") || name.ends_with(".tab") { '\t' } else { sniff(a.doc.line(0)) }
+        a.measure()
+    }
+    a.learn_indent(lang)
+    a
+}
+
+/// The text goes on under another name, so its kind may be another too.
+pub fn App.renamed(mut a: App, path: str) {
+    a.path = path.clone()
+    let (kind, lang) = kind_of(name_of(path))
+    a.kind = kind
+    a.colours = Colours.new(kind, lang)
+    a.comment = comment_of(path, kind).clone()
+    if !(kind is .Csv) { a.table = Table {} }
+}
+
+fn App.measure(mut a: App) {
+    a.table.widths.clear()
+    for i in 0..min(a.doc.lines, 1000) { widen(mut a.table, a.doc.line(i), 40, .None) }
+}
+
+/// Takes the indent that the file has already.
+fn App.learn_indent(mut a: App, lang: str) {
+    a.indent = match lang { "json" | "js" | "ts" | "tsx" | "jsx" | "html" | "css" | "yaml" | "yml" | "markdown" | "rb" => 2, _ => 4 }
+    if lang == "go" || std.text.ascii_lower_str(a.path).ends_with("makefile") { a.tabs = true }
+    for i in 0..min(a.doc.lines, 2000) {
+        let s = a.doc.line(i)
+        if s.len() == 0 { continue }
+        if s.byte(0) == '\t' { a.tabs = true; return }
+        let n = lead(s)
+        if n >= 2 && n <= 8 && n < s.len() && s.byte(n) != '*' { a.tabs = false; a.indent = n; return }
+    }
+}
+
+/// How many blanks a line starts with.
+fn lead(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && blank(s.byte(n)) { n += 1 }
+    n
+}
+
+pub fn App.head(a: App) -> u64 { if a.table.cut != 0 { 1 } else { 0 } }
+pub fn App.high(a: App) -> u64 { max(1, less(a.rows, 1 + a.head())) }
+pub fn App.gutter(a: App) -> u64 {
+    let n = a.doc.lines
+    let w: u64 = 1
+    while n >= 10 { n /= 10; w += 1 }
+    if a.cols < 24 { 0 } else { max(w, 2) + 2 }
+}
+pub fn App.wide(a: App) -> u64 { max(1, less(a.cols, a.gutter())) }
+
+/// Whether a line wraps. A line of more than 100,000 bytes runs on, so that it stays quick.
+fn App.wraps(a: App, line: u64) -> bool { a.wrap && a.table.cut == 0 && a.doc.len_of(line) <= 100000 }
+
+pub fn App.rows_at(a: App, line: u64, mut out: Vec<u64>) {
+    if a.wraps(line) { rows_of(a.doc.line(line), a.wide(), mut out) } else { out.clear(); out.push(0) }
+}
+
+// ---- The view
+
+/// The place `n` rows above.
+fn App.up_from(a: App, p: Pos, n: u64) -> Pos {
+    let r: Vec<u64> = []
+    let line = p.line
+    let row = p.col
+    let left = n
+    loop {
+        if row >= left { return Pos { line, col: row - left } }
+        if line <= a.head() { return Pos { line: a.head(), col: 0 } }
+        left -= row + 1
+        line -= 1
+        if !a.wrap { row = 0; let k = min(left, line - a.head()); line -= k; return Pos { line, col: 0 } }
+        a.rows_at(line, mut r)
+        row = r.len() - 1
+    }
+}
+
+/// The place `n` rows below, and how many rows that was.
+fn App.down_from(a: App, p: Pos, n: u64) -> Pos {
+    if !a.wrap || a.table.cut != 0 { return Pos { line: max(a.head(), min(a.doc.lines - 1, p.line + n)), col: 0 } }
+    let r: Vec<u64> = []
+    let line = p.line
+    let row = p.col
+    let left = n
+    loop {
+        a.rows_at(line, mut r)
+        let more = less(r.len(), row + 1)
+        if more >= left { return Pos { line, col: row + left } }
+        if line + 1 >= a.doc.lines { return Pos { line, col: less(r.len(), 1) } }
+        left -= more + 1
+        line += 1
+        row = 0
+    }
+}
+
+/// Moves the view so that the cursor is in it.
+pub fn App.follow(mut a: App) {
+    if a.table.cut != 0 {
+        let (f, _, _) = field_at(a.doc.line(a.cur.line), a.table.cut, a.cur.col)
+        widen(mut a.table, a.doc.line(a.cur.line), 40, .Some(f))
+    }
+    let r: Vec<u64> = []
+    a.rows_at(a.cur.line, mut r)
+    let at = Pos { line: a.cur.line, col: row_of(r, a.cur.col) }
+    if a.top.line >= a.doc.lines { a.top = Pos { line: a.doc.lines - 1, col: 0 } }
+    if a.top.line < a.head() { a.top = Pos { line: a.head(), col: 0 } }
+    if at.line >= a.head() {
+        if at.before(a.top) { a.top = at }
+        else {
+            let high = a.high()
+            let first = a.up_from(at, high - 1)
+            if a.top.before(first) {
+                // A far jump puts the line in the middle, a step moves by a row.
+                a.top = if first.line > a.top.line + high { a.up_from(at, high / 2) } else { first }
+            }
+        }
+    }
+    if a.wraps(a.cur.line) { a.left = 0; return }
+    let x = x_of(a.doc.line(a.cur.line), 0, a.cur.col, a.table)
+    let wide = a.wide()
+    if x < a.left { a.left = less(x, wide / 4) }
+    else if x >= a.left + wide { a.left = x - wide + 1 + wide / 4 }
+}
+
+pub fn App.scroll(mut a: App, down: bool, n: u64) {
+    a.top = if down { a.down_from(a.top, n) } else { a.up_from(a.top, n) }
+}
+
+/// The place in the text under a cell of the screen.
+pub fn App.place(a: App, col: u64, row: u64) -> Pos {
+    let line = a.top.line
+    let r: Vec<u64> = []
+    let k: u64 = 0
+    if a.head() == 1 && row == 0 { line = 0 } else {
+        let p = a.down_from(Pos { line: max(a.top.line, a.head()), col: a.top.col }, row - a.head())
+        line = min(p.line, a.doc.lines - 1)
+        k = p.col
+    }
+    a.rows_at(line, mut r)
+    let s = a.doc.line(line)
+    let k2 = min(k, r.len() - 1)
+    let end = if k2 + 1 < r.len() { r[k2 + 1] } else { s.len() }
+    let x = less(col, a.gutter()) + a.left
+    let c = byte_at(s, r[k2], end, x, a.table)
+    Pos { line, col: if c == end && end < s.len() { before(s, end) } else { c } }
+}
+
+// ---- Selection and moves
+
+pub fn App.range(a: App) -> Option<(Pos, Pos)> {
+    if a.mark is .Some(m) && m != a.cur { if m.before(a.cur) { .Some((m, a.cur)) } else { .Some((a.cur, m)) } } else { .None }
+}
+
+fn App.go(mut a: App, p: Pos, keep: bool) {
+    if keep { if a.mark is .None { a.mark = .Some(a.cur) } } else { a.mark = .None }
+    a.cur = p
+    a.goal = .None
+    a.last = .Other
+}
+
+fn App.vertical(mut a: App, down: bool, n: u64, keep: bool) {
+    let r: Vec<u64> = []
+    a.rows_at(a.cur.line, mut r)
+    let k = row_of(r, a.cur.col)
+    let x = a.goal ?? x_of(a.doc.line(a.cur.line), r[k], a.cur.col, a.table)
+    let line = a.cur.line
+    let left = n
+    while left > 0 {
+        if down {
+            if k + 1 < r.len() { k += 1 }
+            else if line + 1 < a.doc.lines { line += 1; a.rows_at(line, mut r); k = 0 }
+            else { a.go(Pos { line, col: a.doc.len_of(line) }, keep); return }
+        } else {
+            if k > 0 { k -= 1 }
+            else if line > 0 { line -= 1; a.rows_at(line, mut r); k = r.len() - 1 }
+            else { a.go(Pos {}, keep); return }
+        }
+        left -= 1
+    }
+    let s = a.doc.line(line)
+    let end = if k + 1 < r.len() { r[k + 1] } else { s.len() }
+    let c = byte_at(s, r[k], end, x, a.table)
+    if c == end && end < s.len() { c = before(s, end) }
+    a.go(Pos { line, col: c }, keep)
+    a.goal = .Some(x)
+}
+
+fn App.word(a: App, right: bool) -> Pos {
+    let p = a.cur
+    let s = a.doc.line(p.line)
+    if right {
+        if p.col >= s.len() { return if p.line + 1 < a.doc.lines { Pos { line: p.line + 1, col: 0 } } else { p } }
+        let i = p.col
+        while i < s.len() && !word_byte(s.byte(i)) { i += 1 }
+        while i < s.len() && word_byte(s.byte(i)) { i += 1 }
+        return Pos { line: p.line, col: i }
+    }
+    if p.col == 0 { return if p.line > 0 { Pos { line: p.line - 1, col: a.doc.len_of(p.line - 1) } } else { p } }
+    let i = p.col
+    while i > 0 && !word_byte(s.byte(i - 1)) { i -= 1 }
+    while i > 0 && word_byte(s.byte(i - 1)) { i -= 1 }
+    Pos { line: p.line, col: i }
+}
+
+fn App.next(a: App) -> Pos {
+    let n = a.doc.len_of(a.cur.line)
+    if a.cur.col < n { Pos { line: a.cur.line, col: after(a.doc.line(a.cur.line), a.cur.col) } }
+    else if a.cur.line + 1 < a.doc.lines { Pos { line: a.cur.line + 1, col: 0 } } else { a.cur }
+}
+
+fn App.prev(a: App) -> Pos {
+    if a.cur.col > 0 { Pos { line: a.cur.line, col: before(a.doc.line(a.cur.line), a.cur.col) } }
+    else if a.cur.line > 0 { Pos { line: a.cur.line - 1, col: a.doc.len_of(a.cur.line - 1) } } else { a.cur }
+}
+
+/// Home goes to the first letter of the line, and from there to its start.
+fn App.home_of(a: App) -> Pos {
+    let n = lead(a.doc.line(a.cur.line))
+    Pos { line: a.cur.line, col: if a.cur.col == n { 0 } else { n } }
+}
+
+// ---- Changes
+
+fn App.put(mut a: App, from: Pos, to: Pos, text: str, last: Last) {
+    let glue = !(last is .Other) && a.last == last && a.mark is .None
+    if !glue { a.doc.group += 1 }
+    let was = a.cur
+    a.colours.cut(from.line)
+    a.cur = a.doc.replace(from, to, text, was, glue)
+    a.mark = .None
+    a.goal = .None
+    a.last = last
+}
+
+/// Puts text in the place of the selection, or at the cursor.
+pub fn App.insert(mut a: App, text: str, last: Last) {
+    let (x, y) = a.range() ?? (a.cur, a.cur)
+    a.put(x, y, text, if x == y { last } else { .Other })
+    if x != y { a.last = last }
+}
+
+/// A paste comes with the line ends of its source.
+pub fn App.paste(mut a: App, text: str) {
+    let t = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
+    if t.contains("\0") { t = t.replace("\0", "") }
+    if a.mode is .Find | .From | .To | .Line | .Name {
+        let n = std.bytes.find_byte(t, 0, t.len(), '\n')
+        a.input.push(t[0..n])
+        a.typed()
+        return
+    }
+    if !(a.mode is .Edit) || t.len() == 0 { return }
+    a.insert(t, .Other)
+    a.last = .Other
+    a.follow()
+}
+
+fn App.enter(mut a: App) {
+    let s = a.doc.line(a.cur.line)
+    let n = min(lead(s), a.cur.col)
+    let t = "\n${s[0..n]}"
+    if a.kind is .Code | .Json && a.cur.col > 0 {
+        let c = s.byte(a.cur.col - 1)
+        if c == '{' || c == '[' || c == '(' || c == ':' {
+            let shut = a.cur.col < s.len() && (s.byte(a.cur.col) == '}' || s.byte(a.cur.col) == ']' || s.byte(a.cur.col) == ')')
+            let deep = "$t${a.step(0)}"
+            if shut && a.range() is .None {
+                a.insert("$deep$t", .Other)
+                a.cur = Pos { line: a.cur.line - 1, col: deep.len() - 1 }
+                return
+            }
+            t = move deep
+        }
+    }
+    a.insert(t, .Other)
+}
+
+/// One indent, from column `x` on.
+fn App.step(a: App, x: u64) -> str { if a.tabs { "\t" } else { " ".repeat(a.indent - x % a.indent) } }
+
+fn App.lines_of(a: App) -> (u64, u64) {
+    if a.range() is .Some(r) { let (x, y) = r; (x.line, if y.col == 0 && y.line > x.line { y.line - 1 } else { y.line }) } else { (a.cur.line, a.cur.line) }
+}
+
+/// Changes whole lines at once and keeps them selected.
+fn App.each_line(mut a: App, f: |str| -> str) {
+    let (x, y) = a.lines_of()
+    let had = !(a.range() is .None)
+    let out = ""
+    for i in x..y + 1 {
+        if i > x { out.push("\n") }
+        let s: str = a.doc.line(i).to_owned()
+        let done: str = f(s)
+        out.push(done)
+    }
+    let grew = out.len()
+    let col = a.cur.col
+    let old = a.doc.len_of(a.cur.line)
+    a.put(Pos { line: x, col: 0 }, Pos { line: y, col: a.doc.len_of(y) }, out, .Other)
+    if had {
+        a.mark = .Some(Pos { line: x, col: 0 })
+        a.cur = Pos { line: y, col: a.doc.len_of(y) }
+    } else {
+        let c = if grew >= old { col + (grew - old) } else { less(col, old - grew) }
+        a.cur = Pos { line: x, col: min(c, a.doc.len_of(x)) }
+    }
+}
+
+fn App.tab(mut a: App, back: bool) {
+    if a.table.cut != 0 { a.cell(back); return }
+    let (x, y) = a.lines_of()
+    if back {
+        let n = a.indent
+        a.each_line({ s =>
+            if s.len() > 0 && s.byte(0) == '\t' { s[1..s.len()].clone() } else {
+                let k: u64 = 0
+                while k < n && k < s.len() && s.byte(k) == ' ' { k += 1 }
+                s[k..s.len()].clone()
+            }
+        })
+    } else if y > x {
+        let one = a.step(0)
+        a.each_line({ s => if s.len() == 0 { "" } else { "$one$s" } })
+    } else {
+        let at = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {})
+        a.insert(a.step(at), .Other)
+    }
+}
+
+/// Goes to the next or the last cell of a table and selects what is in it.
+fn App.cell(mut a: App, back: bool) {
+    let line = a.cur.line
+    let (_, from, to) = field_at(a.doc.line(line), a.table.cut, a.cur.col)
+    if back {
+        if from > 0 { a.select(line, from - 1) } else if line > 0 { a.select(line - 1, a.doc.len_of(line - 1)) }
+    } else if to < a.doc.len_of(line) { a.select(line, to + 1) }
+    else if line + 1 < a.doc.lines { a.select(line + 1, 0) }
+}
+
+fn App.select(mut a: App, line: u64, col: u64) {
+    let (_, from, to) = field_at(a.doc.line(line), a.table.cut, col)
+    a.go(Pos { line, col: from }, false)
+    a.mark = .Some(Pos { line, col: from })
+    a.cur = Pos { line, col: to }
+}
+
+/// Return in a table goes to the cell below, and at the end of the last row makes a new one.
+fn App.below(mut a: App) {
+    let line = a.cur.line
+    let (f, _, _) = field_at(a.doc.line(line), a.table.cut, a.cur.col)
+    if line + 1 >= a.doc.lines || (line + 2 == a.doc.lines && a.doc.len_of(line + 1) == 0) {
+        let n = a.commas(line)
+        let one: [u8; 1] = [a.table.cut]
+        let sign = std.text.from_utf8_lossy(one)
+        let end = Pos { line, col: a.doc.len_of(line) }
+        a.put(end, end, "\n${sign.repeat(n)}", .Other)
+        a.cur = Pos { line: line + 1, col: 0 }
+        return
+    }
+    let s = a.doc.line(line + 1)
+    let at: u64 = 0
+    for _ in 0..f {
+        let (_, _, to) = field_at(s, a.table.cut, at)
+        if to >= s.len() { break }
+        at = to + 1
+    }
+    a.select(line + 1, at)
+}
+
+fn App.commas(a: App, line: u64) -> u64 {
+    let s = a.doc.line(line)
+    let (n, _, _) = field_at(s, a.table.cut, s.len())
+    n
+}
+
+fn App.toggle_comment(mut a: App) {
+    if a.comment == "" { a.say("This kind of file has no line comments.", true); return }
+    let c = a.comment.clone()
+    let (x, y) = a.lines_of()
+    let all = true
+    let least: u64 = 1000
+    for i in x..y + 1 {
+        let s = a.doc.line(i)
+        let n = lead(s)
+        if n < s.len() { least = min(least, n); if !s[n..s.len()].starts_with(c) { all = false } }
+    }
+    a.each_line({ s =>
+        let n = lead(s)
+        if n >= s.len() { return s.clone() }
+        if all {
+            let k = n + c.len()
+            if k < s.len() && s.byte(k) == ' ' { k += 1 }
+            "${s[0..n]}${s[k..s.len()]}"
+        } else { "${s[0..least]}$c ${s[least..s.len()]}" }
+    })
+}
+
+/// Moves the lines of the selection by one line.
+fn App.carry(mut a: App, down: bool) {
+    let (x, y) = a.lines_of()
+    if (down && y + 1 >= a.doc.lines) || (!down && x == 0) { return }
+    let mark = a.mark
+    let cur = a.cur
+    let mine = a.doc.text(Pos { line: x, col: 0 }, Pos { line: y, col: a.doc.len_of(y) })
+    if down {
+        let other = a.doc.line(y + 1).clone()
+        a.put(Pos { line: x, col: 0 }, Pos { line: y + 1, col: other.len() }, "$other\n$mine", .Other)
+    } else {
+        let other = a.doc.line(x - 1).clone()
+        a.put(Pos { line: x - 1, col: 0 }, Pos { line: y, col: a.doc.len_of(y) }, "$mine\n$other", .Other)
+    }
+    a.cur = moved(cur, down)
+    if mark is .Some(m) { a.mark = .Some(moved(m, down)) }
+}
+
+fn moved(p: Pos, down: bool) -> Pos { Pos { line: if down { p.line + 1 } else { p.line - 1 }, col: p.col } }
+
+/// Puts a whole new text in the place of the old one, as one change.
+pub fn App.set_all(mut a: App, text: str) {
+    let at = a.cur.line
+    a.put(Pos {}, a.doc.end(), text, .Other)
+    let line = min(at, a.doc.lines - 1)
+    a.cur = Pos { line, col: 0 }
+}
+
+pub fn App.say(mut a: App, text: str, bad: bool) { a.note = text.clone(); a.bad = bad }
+
+/// Lays JSON out with one value on a line, or goes to what is wrong in it.
+fn App.format(mut a: App) {
+    if !(a.kind is .Json) { a.say("Only JSON has a layout key.", true); return }
+    let all = a.doc.text(Pos {}, a.doc.end())
+    match json_layout(all, a.indent) {
+        .Ok(out) => {
+            if all.ends_with("\n") { out.push("\n") }
+            if out == all { a.say("The layout is right already.", false) } else { a.set_all(out); a.say("Laid out. Ctrl Z takes it back.", false) }
+        },
+        .Err(e) => {
+            a.go(place_of(all, e.at), false)
+            a.say("Not valid JSON: line ${a.cur.line + 1}, ${e.why}.", true)
+        },
+    }
+}
+
+pub struct Wrong { pub at: u64, pub why: str }
+
+pub fn json_layout(s: str, indent: u64) -> Result<str, Wrong> {
+    let r: Result<str, std.json.Bad> = try std.json.format_pretty_with(s, std.json.PrettyOptions { indent, max_output: s.len() * 64 + 65536 })
+    match move r {
+        .Ok(v) => .Ok(move v),
+        .Err(e) => .Err(Wrong { at: min(e.at, s.len()), why: "${e.expected} is missing" }),
+    }
+}
+
+/// The line and the byte of a place in a whole text.
+pub fn place_of(s: str, at: u64) -> Pos {
+    let stop = s.floor_char_boundary(min(at, s.len()))
+    let line = std.bytes.count_byte(s[0..stop], '\n')
+    let col = match std.bytes.rfind_byte(s[0..stop], '\n') { .Some(p) => stop - p - 1, .None => stop }
+    Pos { line, col }
+}
+
+// ---- Search
+
+fn App.look(mut a: App, from: Pos, back: bool) {
+    if a.query == "" { return }
+    let hit = if back { a.doc.find_back(from, a.query) } else { a.doc.find(from, a.query) }
+    let round = false
+    if hit is .None {
+        round = true
+        hit = if back { a.doc.find_back(Pos { line: a.doc.lines - 1, col: a.doc.len_of(a.doc.lines - 1) + 1 }, a.query) } else { a.doc.find(Pos {}, a.query) }
+    }
+    if hit is .Some(p) {
+        a.go(p, false)
+        a.mark = .Some(p)
+        a.cur = Pos { line: p.line, col: p.col + a.query.len() }
+        let (n, at) = a.doc.count(a.query, p, 10000)
+        if n >= 10000 { a.say("10,000 matches or more", false) }
+        else { a.say("Match ${at + 1} of $n${if round { ", round the end" } else { "" }}", false) }
+    } else { a.mark = .None; if a.mode is .Find { a.cur = a.home }; a.say("No match", true) }
+}
+
+/// The text of the bar has changed.
+fn App.typed(mut a: App) {
+    if a.mode is .Find { a.query = a.input.clone(); a.note = ""; if a.query == "" { a.cur = a.home; a.mark = .None } else { let home = a.home; a.look(home, false) } }
+}
+
+fn App.replace_all(mut a: App) {
+    let q = a.from.clone()
+    let all = a.doc.text(Pos {}, a.doc.end())
+    let any = any_case(q)
+    let out = ""
+    let at: u64 = 0
+    let n: u64 = 0
+    while find_in(all, at, all.len(), q, any) is .Some(p) {
+        out.push(all[at..p])
+        out.push(a.input)
+        at = p + q.len()
+        n += 1
+    }
+    if n == 0 { a.say("No match", true); return }
+    out.push(all[at..all.len()])
+    a.set_all(out)
+    a.say("$n replaced. Ctrl Z takes it back.", false)
+}
+
+fn App.open_bar(mut a: App, mode: Mode, text: str) {
+    a.mode = mode
+    a.input = text.clone()
+    a.home = a.cur
+    a.note = ""
+}
+
+/// What is selected, when it is in one line.
+fn App.picked(a: App) -> str {
+    if a.range() is .Some(r) { let (x, y) = r; if x.line == y.line { return a.doc.text(x, y) } }
+    ""
+}
+
+// ---- Keys
+
+// The numbers that `terminal` gives these keys; `app_tests` holds them against it.
+pub const KEY_LEFT: u32 = 57350
+pub const KEY_RIGHT: u32 = 57351
+pub const KEY_UP: u32 = 57352
+pub const KEY_DOWN: u32 = 57353
+pub const KEY_HOME: u32 = 57356
+pub const KEY_END: u32 = 57357
+pub const KEY_PAGE_UP: u32 = 57354
+pub const KEY_PAGE_DOWN: u32 = 57355
+pub const KEY_ENTER: u32 = 13
+pub const KEY_TAB: u32 = 9
+pub const KEY_BACKSPACE: u32 = 127
+pub const KEY_DELETE: u32 = 57349
+pub const KEY_ESCAPE: u32 = 27
+pub const KEY_F1: u32 = 57364
+
+pub const CTRL: u8 = terminal.MOD_CTRL | terminal.MOD_SUPER
+
+pub fn App.key(mut a: App, code: u32, mods: u8) -> Act {
+    if a.mode is .Help { a.mode = .Edit; return .None }
+    if a.mode is .AskQuit | .AskDisk | .AskExists { return a.answer(code) }
+    if !(a.mode is .Edit) { return a.bar(code, mods) }
+    a.note = ""
+    let shift = mods & terminal.MOD_SHIFT != 0
+    let alt = mods & terminal.MOD_ALT != 0
+    let act = if mods & CTRL != 0 { a.command(code, mods, shift) } else { a.plain(code, shift, alt); Act.None }
+    if a.mode is .Edit { a.follow() }
+    act
+}
+
+fn App.plain(mut a: App, code: u32, shift: bool, alt: bool) {
+    match code {
+        KEY_LEFT => if alt { a.go(a.word(false), shift) } else if a.range() is .Some(r) && !shift { let (x, _) = r; a.go(x, false) } else { a.go(a.prev(), shift) },
+        KEY_RIGHT => if alt { a.go(a.word(true), shift) } else if a.range() is .Some(r) && !shift { let (_, y) = r; a.go(y, false) } else { a.go(a.next(), shift) },
+        KEY_UP => if alt { a.carry(false) } else { a.vertical(false, 1, shift) },
+        KEY_DOWN => if alt { a.carry(true) } else { a.vertical(true, 1, shift) },
+        KEY_PAGE_UP => a.vertical(false, max(1, a.high() - 1), shift),
+        KEY_PAGE_DOWN => a.vertical(true, max(1, a.high() - 1), shift),
+        KEY_HOME => a.go(a.home_of(), shift),
+        KEY_END => a.go(Pos { line: a.cur.line, col: a.doc.len_of(a.cur.line) }, shift),
+        KEY_ENTER => if a.table.cut != 0 { a.below() } else { a.enter() },
+        KEY_TAB => a.tab(shift),
+        KEY_BACKSPACE => a.erase(if alt { a.word(false) } else { a.back_to() }),
+        KEY_DELETE => a.erase(if alt { a.word(true) } else { a.next() }),
+        KEY_ESCAPE => { a.mark = .None; a.query = "" },
+        KEY_F1 => { a.mode = .Help },
+        _ => {
+            if alt && (code == 'b' || code == 'f') { a.go(a.word(code == 'f'), shift); return }
+            if alt || code < 32 || (code >= 57344 && code < 63744) { return }
+            let t = ""
+            t.push_scalar(code)
+            a.insert(t, if code == ' ' { .Space } else { .Type })
+        },
+    }
+}
+
+/// Where Backspace goes: through blanks at the start of a line it takes a whole indent.
+fn App.back_to(a: App) -> Pos {
+    let s = a.doc.line(a.cur.line)
+    if a.cur.col > 0 && !a.tabs && a.table.cut == 0 && a.cur.col <= lead(s) && s.byte(a.cur.col - 1) == ' ' {
+        let n = (a.cur.col - 1) % a.indent + 1
+        let k = a.cur.col
+        while k > a.cur.col - n && s.byte(k - 1) == ' ' { k -= 1 }
+        return Pos { line: a.cur.line, col: k }
+    }
+    a.prev()
+}
+
+fn App.erase(mut a: App, to: Pos) {
+    if a.range() is .Some(r) { let (x, y) = r; a.put(x, y, "", .Other); return }
+    if to == a.cur { return }
+    let cur = a.cur
+    if to.before(cur) { a.put(to, cur, "", .Erase) } else { a.put(cur, to, "", .Erase) }
+}
+
+fn App.command(mut a: App, code: u32, mods: u8, shift: bool) -> Act {
+    let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+    match c {
+        'o' => a.open_bar(.Name, a.path.clone()),
+        's' => return if a.path == "" || a.ask_name || shift { a.open_bar(.Name, a.path.clone()); .None } else { .Save { path: a.path.clone(), sure: false } },
+        'q' | 'w' => { if a.doc.dirty() { a.mode = .AskQuit; return .None }; return .Quit },
+        'z' => if shift { a.turn(false) } else { a.turn(true) },
+        'y' => a.turn(false),
+        'c' => { a.take(false); return .Copy },
+        'x' => { a.take(true); return .Copy },
+        'v' => return .Paste,
+        'a' => { a.mark = .Some(Pos {}); a.cur = a.doc.end(); a.last = .Other },
+        'f' => { let t = a.picked(); a.open_bar(.Find, t); if t != "" { a.query = t; if a.range() is .Some(r) { let (x, _) = r; a.home = x }; a.typed() } },
+        'g' => a.open_bar(.Line, ""),
+        'r' => { let t = a.picked(); a.open_bar(.From, t) },
+        'n' => a.look_on(),
+        'p' => a.step_back(),
+        't' => {
+            if !(a.kind is .Csv) { a.say("Only CSV and TSV files show as a table.", true) }
+            else if a.table.cut != 0 { a.table = Table {}; a.top = Pos { line: a.top.line, col: 0 } }
+            else { a.table.cut = sniff(a.doc.line(0)); a.measure(); a.left = 0 }
+        },
+        'e' => { a.wrap = !a.wrap; a.top.col = 0; a.say(if a.wrap { "Long lines wrap." } else { "Long lines run on." }, false) },
+        'j' => a.format(),
+        'd' => { let (x, y) = a.lines_of(); let t = a.doc.text(Pos { line: x, col: 0 }, Pos { line: y, col: a.doc.len_of(y) }); let col = a.cur.col; let end = Pos { line: y, col: a.doc.len_of(y) }; a.put(end, end, "\n$t", .Other); a.cur.col = min(col, a.doc.len_of(a.cur.line)) },
+        'k' => a.drop_lines(),
+        '/' | '_' | '7' => a.toggle_comment(),
+        KEY_LEFT => a.go(if mods & terminal.MOD_SUPER != 0 { a.home_of() } else { a.word(false) }, shift),
+        KEY_RIGHT => a.go(if mods & terminal.MOD_SUPER != 0 { Pos { line: a.cur.line, col: a.doc.len_of(a.cur.line) } } else { a.word(true) }, shift),
+        KEY_HOME | KEY_UP => a.go(Pos {}, shift),
+        KEY_END | KEY_DOWN => a.go(a.doc.end(), shift),
+        KEY_BACKSPACE | 'h' => a.erase(a.word(false)),
+        KEY_DELETE => a.erase(a.word(true)),
+        _ => (),
+    }
+    .None
+}
+
+fn App.drop_lines(mut a: App) {
+    let (x, y) = a.lines_of()
+    if y + 1 < a.doc.lines { a.put(Pos { line: x, col: 0 }, Pos { line: y + 1, col: 0 }, "", .Other) }
+    else if x > 0 { a.put(Pos { line: x - 1, col: a.doc.len_of(x - 1) }, a.doc.end(), "", .Other); a.cur.col = 0 }
+    else { a.put(Pos {}, a.doc.end(), "", .Other) }
+}
+
+fn App.turn(mut a: App, back: bool) {
+    let to = if back { a.doc.undo_one() } else { a.doc.redo_one() }
+    if to is .Some(p) { a.colours.cut(0); a.go(p, false) } else { a.say(if back { "Nothing to take back" } else { "Nothing to do again" }, false) }
+}
+
+/// Copies the selection, or the whole line when nothing is selected.
+fn App.take(mut a: App, cut: bool) {
+    if a.range() is .Some(r) {
+        let (x, y) = r
+        a.clip = a.doc.text(x, y)
+        if cut { a.put(x, y, "", .Other) }
+    } else {
+        a.clip = "${a.doc.line(a.cur.line)}\n"
+        if cut { a.drop_lines() }
+    }
+}
+
+/// The keys while the bar at the foot asks for a text.
+fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
+    if mods & CTRL != 0 {
+        let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+        match c {
+            'v' => return .Paste,
+            'u' => { a.input = ""; a.typed() },
+            'n' | 'f' | 'g' => if a.mode is .Find { a.look_on() },
+            'p' => if a.mode is .Find { a.step_back() },
+            'q' | 'c' => a.close_bar(),
+            _ => (),
+        }
+        a.follow()
+        return .None
+    }
+    match code {
+        KEY_ESCAPE => a.close_bar(),
+        KEY_BACKSPACE => { let n = before(a.input, a.input.len()); a.input = a.input[0..n].clone(); a.typed() },
+        KEY_DOWN => if a.mode is .Find { a.look_on() },
+        KEY_UP => if a.mode is .Find { a.step_back() },
+        KEY_ENTER => return a.done(mods & terminal.MOD_SHIFT != 0),
+        _ => if code >= 32 && !(code >= 57344 && code < 63744) && mods & terminal.MOD_ALT == 0 { a.input.push_scalar(code); a.typed() },
+    }
+    a.follow()
+    .None
+}
+
+fn App.look_on(mut a: App) { let cur = a.cur; a.look(cur, false) }
+
+fn App.step_back(mut a: App) {
+    let from = match a.range() { .Some(r) => { let (x, _) = r; x }, .None => a.cur }
+    a.look(from, true)
+}
+
+fn App.close_bar(mut a: App) { a.mode = .Edit; a.note = "" }
+
+fn App.done(mut a: App, shift: bool) -> Act {
+    match a.mode {
+        .Find => { if shift { a.step_back() } else { a.look_on() }; a.follow() },
+        .From => { if a.input == "" { a.close_bar() } else { a.from = a.input.clone(); a.open_bar(.To, "") } },
+        .To => { a.mode = .Edit; a.replace_all(); a.follow() },
+        .Line => {
+            let n: u64 = 0
+            for i in 0..min(a.input.len(), 12) { let b = a.input.byte(i); if b >= '0' && b <= '9' { n = n * 10 + (b - '0').to_u64() } }
+            a.close_bar()
+            if n > 0 { a.go(Pos { line: min(n, a.doc.lines) - 1, col: 0 }, false) }
+            a.follow()
+        },
+        .Name => {
+            let p = a.input.trim()
+            if p == "" { a.close_bar(); return .None }
+            a.mode = .Edit
+            return .Save { path: p, sure: false }
+        },
+        _ => a.close_bar(),
+    }
+    .None
+}
+
+/// A question that one key answers.
+fn App.answer(mut a: App, code: u32) -> Act {
+    let mode = a.mode
+    let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+    if c == 'y' {
+        a.mode = .Edit
+        return match mode { .AskQuit => .Quit, .AskExists => .Save { path: a.input.clone(), sure: true }, _ => .Save { path: a.path.clone(), sure: true } }
+    }
+    if c == 's' && mode is .AskQuit { a.mode = .Edit; return a.command('s', terminal.MOD_CTRL, false) }
+    if c == 'n' || code == KEY_ESCAPE { a.mode = .Edit }
+    .None
+}
+
+// ---- The mouse
+
+pub fn App.mouse(mut a: App, kind: u8, button: u8, col: u64, row: u64, mods: u8, now: u64) {
+    if a.mode is .Help { if kind == terminal.MOUSE_PRESS { a.mode = .Edit }; return }
+    if kind == terminal.MOUSE_SCROLL_UP { a.scroll(false, 3); return }
+    if kind == terminal.MOUSE_SCROLL_DOWN { a.scroll(true, 3); return }
+    if kind == terminal.MOUSE_SCROLL_LEFT { if !a.wrap { a.left = less(a.left, 6) }; return }
+    if kind == terminal.MOUSE_SCROLL_RIGHT { if !a.wrap || a.table.cut != 0 { a.left += 6 }; return }
+    if button != 0 || !(a.mode is .Edit | .Find) { return }
+    if kind == terminal.MOUSE_PRESS {
+        if row + 1 >= a.rows { return }
+        if a.mode is .Find { a.close_bar() }
+        let p = a.place(col, row)
+        let twice = p == a.click && now < a.click_ns + 400_000_000
+        a.click = p
+        a.click_ns = now
+        a.go(p, mods & terminal.MOD_SHIFT != 0)
+        if twice {
+            let s = a.doc.line(p.line)
+            let x = p.col
+            let y = p.col
+            while x > 0 && word_byte(s.byte(x - 1)) { x -= 1 }
+            while y < s.len() && word_byte(s.byte(y)) { y += 1 }
+            a.mark = .Some(Pos { line: p.line, col: x })
+            a.cur = Pos { line: p.line, col: y }
+        } else if mods & terminal.MOD_SHIFT == 0 { a.mark = .Some(p) }
+    } else if kind == terminal.MOUSE_DRAG && !(a.mark is .None) {
+        if row <= a.head() { a.scroll(false, 1) } else if row + 2 >= a.rows { a.scroll(true, 1) }
+        a.cur = a.place(col, min(row, less(a.rows, 2)))
+        a.goal = .None
+        a.last = .Other
+    }
+}

@@ -1,0 +1,402 @@
+/// The text of a file, kept as chunks of lines so that a large file opens in one pass and an
+/// edit touches one chunk. A chunk points into a piece of text: piece 0 is the file as it was
+/// read, and each change adds a piece. So a change is undone by putting the old chunks back,
+/// and no text is copied for it.
+namespace edit
+
+/// A place in the text: a line, and a byte in that line.
+@derive(Copy, Eq, Show)
+pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
+
+pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
+
+/// `n` lines that lie one after the other in one piece, with `\n` between them and none after the last.
+@derive(Copy, Eq)
+pub struct Chunk { pub piece: u64, pub from: u64, pub to: u64, pub n: u64 }
+
+const CHUNK_LINES: u64 = 1024
+
+/// One change: `removed` stood at line `at`, where `put` lines stand now.
+pub struct Change {
+    pub at: u64
+    pub removed: Vec<Chunk>
+    pub put: u64
+    pub was: Pos
+    pub now: Pos
+    /// Changes of one group are undone together.
+    pub group: u64
+}
+
+pub struct Doc {
+    pub pieces: Vec<str> = []
+    pub chunks: Vec<Chunk> = []
+    /// The first line of each chunk.
+    pub starts: Vec<u64> = []
+    pub lines: u64 = 0
+    pub undo: Vec<Change> = []
+    pub redo: Vec<Change> = []
+    pub group: u64 = 1
+    /// Counts up with each change.
+    pub rev: u64 = 0
+    /// The revision that is on the disk.
+    pub saved: u64 = 0
+    /// How the file ends its lines, and whether it began with a byte order mark.
+    pub crlf: bool = false
+    pub bom: bool = false
+}
+
+pub fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+pub fn max(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+pub fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// Splits a piece into chunks of lines.
+pub fn index(s: str, piece: u64) -> Vec<Chunk> {
+    let out: Vec<Chunk> = []
+    let b: [u8] = s
+    let to = b.len()
+    let start: u64 = 0
+    let n: u64 = 0
+    let at: u64 = 0
+    loop {
+        let p = std.bytes.find_byte(b, at, to, '\n')
+        n += 1
+        if p >= to { out.push(Chunk { piece, from: start, to, n }); break }
+        if n == CHUNK_LINES { out.push(Chunk { piece, from: start, to: p, n }); start = p + 1; n = 0 }
+        at = p + 1
+    }
+    out
+}
+
+/// Whether every line of the file ends with `\r\n`.
+fn all_crlf(s: str) -> bool {
+    let b: [u8] = s
+    let at: u64 = 0
+    let any = false
+    while at < b.len() {
+        let p = std.bytes.find_byte(b, at, b.len(), '\n')
+        if p >= b.len() { break }
+        if p == 0 || b[p - 1] != '\r' { return false }
+        any = true
+        at = p + 1
+    }
+    any
+}
+
+pub fn Doc.new(move text: str) -> Doc {
+    let d = Doc {}
+    let s = move text
+    if s.len() >= 3 && s.byte(0) == 0xEF && s.byte(1) == 0xBB && s.byte(2) == 0xBF { d.bom = true; s = s[3..s.len()].clone() }
+    if all_crlf(s) { d.crlf = true; s = s.replace("\r\n", "\n") }
+    d.chunks = index(s, 0)
+    d.pieces.push(move s)
+    d.recount(0)
+    d
+}
+
+fn Doc.recount(mut d: Doc, from: u64) {
+    d.starts.truncate(from)
+    let at: u64 = if from == 0 { 0 } else { d.starts[from - 1] + d.chunks[from - 1].n }
+    for i in from..d.chunks.len() { d.starts.push(at); at += d.chunks[i].n }
+    d.lines = at
+}
+
+/// The chunk that holds a line.
+fn Doc.chunk_of(d: Doc, line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = d.starts.len()
+    while hi - lo > 1 {
+        let m = (lo + hi) / 2
+        if d.starts[m] <= line { lo = m } else { hi = m }
+    }
+    lo
+}
+
+/// Where the `k`th line of a chunk starts and ends in its piece.
+fn Doc.span_in(d: Doc, c: Chunk, k: u64) -> (u64, u64) {
+    let b: [u8] = d.pieces[c.piece]
+    let at = c.from
+    for _ in 0..k { at = std.bytes.find_byte(b, at, c.to, '\n') + 1 }
+    (at, std.bytes.find_byte(b, at, c.to, '\n'))
+}
+
+pub fn Doc.line(d: Doc, i: u64) -> view str {
+    let k = d.chunk_of(i)
+    let c = d.chunks[k]
+    let (a, b) = d.span_in(c, i - d.starts[k])
+    d.pieces[c.piece][a..b]
+}
+
+pub fn Doc.len_of(d: Doc, i: u64) -> u64 { d.line(i).len() }
+pub fn Doc.end(d: Doc) -> Pos { Pos { line: d.lines - 1, col: d.len_of(d.lines - 1) } }
+pub fn Doc.dirty(d: Doc) -> bool { d.rev != d.saved }
+
+/// Makes a chunk begin at `line` and gives its place in the list.
+fn Doc.cut(mut d: Doc, line: u64) -> u64 {
+    if line >= d.lines { return d.chunks.len() }
+    let k = d.chunk_of(line)
+    let part = line - d.starts[k]
+    if part == 0 { return k }
+    let c = d.chunks[k]
+    let (a, _) = d.span_in(c, part)
+    d.chunks[k] = Chunk { piece: c.piece, from: c.from, to: a - 1, n: part }
+    let _ = try d.chunks.insert_copy(k + 1, Chunk { piece: c.piece, from: a, to: c.to, n: c.n - part })
+    d.recount(k)
+    k + 1
+}
+
+/// Puts `put` in the place of `del` lines at line `at`, and gives back what stood there.
+fn Doc.splice(mut d: Doc, at: u64, del: u64, put: Vec<Chunk>) -> Vec<Chunk> {
+    let a = d.cut(at)
+    let b = d.cut(at + del)
+    let out: Vec<Chunk> = []
+    for i in a..b { out.push(d.chunks[i]) }
+    let had = b - a
+    let same = min(had, put.len())
+    for i in 0..same { d.chunks[a + i] = put[i] }
+    if put.len() > had && put.len() - had == 1 {
+        let _ = try d.chunks.insert_copy(a + same, put[same])
+    } else if had > put.len() && had - put.len() == 1 {
+        let _ = try d.chunks.remove_copy(a + same)
+    } else if put.len() != had {
+        let all: Vec<Chunk> = Vec.with_capacity(d.chunks.len() + put.len())
+        for i in 0..a { all.push(d.chunks[i]) }
+        for c in put { all.push(c) }
+        for i in b..d.chunks.len() { all.push(d.chunks[i]) }
+        d.chunks = move all
+    }
+    d.recount(min(a, d.chunks.len()))
+    out
+}
+
+/// Joins the small chunks round a line, once edits have left many of them.
+fn Doc.tidy(mut d: Doc, line: u64) {
+    let k = d.chunk_of(min(line, d.lines - 1))
+    let a = less(k, 64)
+    let b = min(d.chunks.len(), k + 64)
+    if b - a < 128 { return }
+    let n: u64 = 0
+    for i in a..b { n += d.chunks[i].n }
+    if n > 8 * CHUNK_LINES { return }
+    let all = ""
+    for i in a..b {
+        let c = d.chunks[i]
+        if i > a { all.push("\n") }
+        all.push(d.pieces[c.piece][c.from..c.to])
+    }
+    let fresh = index(all, d.pieces.len())
+    d.pieces.push(move all)
+    let from = d.starts[a]
+    let _ = d.splice(from, n, fresh)
+}
+
+/// The text between two places.
+pub fn Doc.text(d: Doc, a: Pos, b: Pos) -> str {
+    if a.line == b.line { return d.line(a.line)[a.col..b.col].clone() }
+    let out = ""
+    let first = d.line(a.line)
+    out.push(first[a.col..first.len()])
+    out.push("\n")
+    d.push_lines(mut out, a.line + 1, b.line)
+    out.push(d.line(b.line)[0..b.col])
+    out
+}
+
+/// Appends whole lines, each with its `\n`.
+fn Doc.push_lines(d: Doc, mut out: str, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        let k = d.chunk_of(i)
+        let c = d.chunks[k]
+        let skip = i - d.starts[k]
+        let n = min(c.n - skip, to - i)
+        let (a, _) = d.span_in(c, skip)
+        let (_, b) = if skip + n == c.n { (a, c.to) } else { d.span_in(c, skip + n - 1) }
+        out.push(d.pieces[c.piece][a..b])
+        out.push("\n")
+        i += n
+    }
+}
+
+/// The whole file, byte for byte as it goes to the disk.
+pub fn Doc.whole(d: Doc) -> str {
+    let out = if d.bom { "\u{FEFF}" } else { "" }
+    out.reserve(d.pieces[0].len() + 4096)
+    d.push_lines(mut out, 0, d.lines - 1)
+    out.push(d.line(d.lines - 1))
+    if d.crlf { out.replace("\n", "\r\n") } else { out }
+}
+
+/// Replaces the text from `a` to `b` and gives the place after the new text. `glue` joins the
+/// change to the one before it when both are plain typing in one line.
+pub fn Doc.replace(mut d: Doc, a: Pos, b: Pos, text: str, was: Pos, glue: bool) -> Pos {
+    let all = ""
+    let last = d.line(b.line)
+    all.reserve(a.col + text.len() + last.len() - b.col)
+    all.push(d.line(a.line)[0..a.col])
+    all.push(text)
+    let end = all.len()
+    all.push(d.line(b.line)[b.col..d.len_of(b.line)])
+    d.redo.clear()
+    // Typing in one line writes over its own last piece, so a very long line is not kept once for each key.
+    let again = false
+    if glue && a.line == b.line && d.undo.len() > 0 && !text.contains("\n") {
+        let u = d.undo.len() - 1
+        let c = d.chunks[d.chunk_of(a.line)]
+        again = d.undo[u].group == d.group && d.undo[u].at == a.line && d.undo[u].put == 1 && c.n == 1 && c.piece > 0 && c.piece + 1 == d.pieces.len()
+    }
+    let piece = if again { d.pieces.len() - 1 } else { d.pieces.len() }
+    let put = index(all, piece)
+    if again { d.pieces[piece] = move all } else { d.pieces.push(move all) }
+    let n: u64 = 0
+    for c in put { n += c.n }
+    let line = a.line + n - 1
+    let col = if n == 1 { end } else {
+        let t: [u8] = text
+        text.len() - 1 - (std.bytes.rfind_byte(t, '\n') ?? 0)
+    }
+    let now = Pos { line, col }
+    if again {
+        let k = d.chunk_of(a.line)
+        d.chunks[k] = put[0]
+        let u = d.undo.len() - 1
+        d.undo[u].now = now
+    } else {
+        let removed = d.splice(a.line, b.line - a.line + 1, put)
+        d.undo.push(Change { at: a.line, removed, put: n, was, now, group: d.group })
+    }
+    d.rev += 1
+    now
+}
+
+/// Takes the last group back and gives where the cursor was.
+pub fn Doc.undo_one(mut d: Doc) -> Option<Pos> { d.turn(true) }
+pub fn Doc.redo_one(mut d: Doc) -> Option<Pos> { d.turn(false) }
+
+fn Doc.turn(mut d: Doc, back: bool) -> Option<Pos> {
+    let to: Option<Pos> = .None
+    let group: u64 = 0
+    loop {
+        let from = if back { d.undo.len() } else { d.redo.len() }
+        if from == 0 { break }
+        let g = if back { d.undo[from - 1].group } else { d.redo[from - 1].group }
+        if to is .Some(_) && g != group { break }
+        group = g
+        let popped = if back { try d.undo.pop() } else { try d.redo.pop() }
+        let c = match move popped { .Ok(v) => v, .Err(_) => break }
+        let n: u64 = 0
+        for x in c.removed { n += x.n }
+        let removed = d.splice(c.at, c.put, c.removed)
+        to = .Some(if back { c.was } else { c.now })
+        let other = Change { at: c.at, removed, put: n, was: c.was, now: c.now, group: c.group }
+        if back { d.redo.push(move other) } else { d.undo.push(move other) }
+        d.rev += 1
+    }
+    d.group += 1
+    to
+}
+
+// ---- Search
+
+pub fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// The first match of `q` in `b[from..to]`. `any` takes no notice of case, and then `q` is in small letters.
+pub fn find_in(b: [u8], from: u64, to: u64, q: [u8], any: bool) -> Option<u64> {
+    let n = q.len()
+    if n == 0 || to < n { return .None }
+    let last = to - n + 1
+    let c = q[0]
+    let up = if any && c >= 'a' && c <= 'z' { c - 32 } else { c }
+    let at = from
+    while at < last {
+        at = if up == c { std.bytes.find_byte(b, at, last, c) } else { std.bytes.find_byte2(b, at, last, c, up) }
+        if at >= last { return .None }
+        let k: u64 = 1
+        while k < n && (b[at + k] == q[k] || (any && lower(b[at + k]) == q[k])) { k += 1 }
+        if k == n { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+/// Whether a search takes no notice of case: only when it has no capital letter.
+pub fn any_case(q: str) -> bool {
+    for i in 0..q.len() { if q.byte(i) >= 'A' && q.byte(i) <= 'Z' { return false } }
+    true
+}
+
+/// The next match at or after `from`, to the end of the text.
+pub fn Doc.find(d: Doc, from: Pos, q: str) -> Option<Pos> {
+    let any = any_case(q)
+    let k = d.chunk_of(from.line)
+    for i in k..d.chunks.len() {
+        let c = d.chunks[i]
+        let b: [u8] = d.pieces[c.piece]
+        let line = d.starts[i]
+        let at = c.from
+        let head = c.from
+        if i == k { let (a, _) = d.span_in(c, from.line - line); head = a; at = a + from.col; line = from.line }
+        if at <= c.to && find_in(b, at, c.to, q, any) is .Some(hit) {
+            loop {
+                let p = std.bytes.find_byte(b, head, c.to, '\n')
+                if p >= hit { break }
+                head = p + 1
+                line += 1
+            }
+            return .Some(Pos { line, col: hit - head })
+        }
+    }
+    .None
+}
+
+/// The last match that starts before `from`.
+pub fn Doc.find_back(d: Doc, from: Pos, q: str) -> Option<Pos> {
+    let any = any_case(q)
+    let i = d.chunk_of(from.line) + 1
+    while i > 0 {
+        i -= 1
+        let c = d.chunks[i]
+        let b: [u8] = d.pieces[c.piece]
+        let stop = c.to
+        if from.line < d.starts[i] + c.n { let (a, _) = d.span_in(c, from.line - d.starts[i]); stop = a + from.col }
+        let hit: Option<u64> = .None
+        let at = c.from
+        while find_in(b, at, c.to, q, any) is .Some(p) {
+            if p >= stop { break }
+            hit = .Some(p)
+            at = p + 1
+        }
+        if hit is .Some(p) {
+            let line = d.starts[i]
+            let head = c.from
+            loop {
+                let e = std.bytes.find_byte(b, head, c.to, '\n')
+                if e >= p { break }
+                head = e + 1
+                line += 1
+            }
+            return .Some(Pos { line, col: p - head })
+        }
+    }
+    .None
+}
+
+/// How many matches there are, and how many of them start before `at`. It stops at `most`.
+pub fn Doc.count(d: Doc, q: str, at: Pos, most: u64) -> (u64, u64) {
+    let any = any_case(q)
+    let n: u64 = 0
+    let before: u64 = 0
+    for i in 0..d.chunks.len() {
+        let c = d.chunks[i]
+        let b: [u8] = d.pieces[c.piece]
+        let here = d.starts[i] + c.n
+        let stop = if here <= at.line { c.to + 1 } else if d.starts[i] > at.line { 0 } else { let (a, _) = d.span_in(c, at.line - d.starts[i]); a + at.col }
+        let p = c.from
+        while find_in(b, p, c.to, q, any) is .Some(hit) {
+            n += 1
+            if hit < stop { before += 1 }
+            if n >= most { return (n, before) }
+            p = hit + q.len()
+        }
+    }
+    (n, before)
+}

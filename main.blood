@@ -1,0 +1,201 @@
+/// `edit`: a small, fast text editor for the terminal.
+namespace edit
+
+const HELP: str = "edit [+LINE] [FILE]
+
+Opens a text file in the terminal: code, JSON, text, Markdown, CSV and TSV,
+and the words of DOC, DOCX, RTF and ODT files. A new name makes a new file.
+
+  edit notes.md        open a file
+  edit +120 main.rs    open it at line 120
+  edit main.rs:120     the same
+  edit                 start a new text
+
+F1 in the editor shows the keys.
+"
+
+struct Asked { file: str = "", line: u64 = 0 }
+
+fn number(s: str) -> Option<u64> {
+    if s.len() == 0 || s.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() { let b = s.byte(i); if b < '0' || b > '9' { return .None }; n = n * 10 + (b - '0').to_u64() }
+    .Some(n)
+}
+
+/// The place after the name is taken as a line only when no file has that whole name.
+fn ask(args: Vec<str>, there: |str| -> bool) -> Option<Asked> {
+    let a = Asked {}
+    for s in args {
+        if s.starts_with("+") && number(s[1..s.len()]) is .Some(n) { a.line = n; continue }
+        if a.file != "" { return .None }
+        a.file = s.clone()
+    }
+    if a.file != "" && !there(a.file) {
+        if std.bytes.rfind_byte(a.file, ':') is .Some(p) && p > 0 && number(a.file[p + 1..a.file.len()]) is .Some(n) {
+            a.line = n
+            a.file = a.file[0..p].clone()
+        }
+    }
+    .Some(a)
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
+        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+    } { run(std.os.args()) }
+}
+
+fn tell(s: str) -> u8 needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(s)?; 0 } catch { _ => 1 } }
+
+fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") { return tell(HELP) }
+    if args.len() == 1 && args[0] == "--version" { return tell("edit 0.1.0\n") }
+    let .Some(asked) = ask(args, { p => seen_of(p).there }) else { std.sys.Stdio.eprintln("edit: one file at a time. `edit --help` shows how."); return 2 }
+    let seen = Seen {}
+    let a = if asked.file == "" { App.new("", "", "") } else {
+        let o = try { open_file(asked.file)? } catch { Refused { why } => { std.sys.Stdio.eprintln("edit: ${asked.file} did not open: $why."); return 1 } }
+        let Opened { text, path, name, ask_name, note, seen: at } = move o
+        seen = at
+        let one = App.new(move text, path, name)
+        one.ask_name = ask_name
+        one.say(note, false)
+        one
+    }
+    let h = terminal.Host.open()
+    if !h.is_tty() { let _ = terminal.Host.close(move h); std.sys.Stdio.eprintln("edit: it needs a terminal."); return 1 }
+    if asked.line > 0 { a.cur.line = min(asked.line, a.doc.lines) - 1 }
+    // Without this a closed window ends the program before it can keep the unsaved text.
+    let hup: Option<std.sys.SignalWatcher> = try { .Some(std.sys.Signals.open([std.sys.Signal.Hup])?) } catch { _ => .None }
+    let end = work(mut h, mut a, mut seen)
+    if move hup is .Some(w) { try { std.sys.Signals.close(move w)? } catch { _ => () } }
+    let _ = terminal.Host.close(move h)
+    if end is .Some(kept) { std.sys.Stdio.eprintln("edit: the terminal closed. The unsaved text is in $kept"); return 1 }
+    0
+}
+
+/// The loop: draw, wait for keys, act. When the terminal goes away with unsaved text, the text
+/// is kept in a file beside the real one, and its path comes back.
+fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let size = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    u.keys.options.streaming_paste = true
+    let b = Brush {}
+    let rev: u64 = 0
+    let paste: Vec<u8> = []
+    let buf: [u8; 65536] = [0; 65536]
+    a.cols = max(1, u.grid.cols)
+    a.rows = max(2, u.grid.rows)
+    a.follow()
+    let fresh = true
+    let _ = h.set_cursor_shape(.Bar)
+    loop {
+        if fresh || u.dirty {
+            rev += 1
+            terminal.clear(mut u.grid)
+            a.draw(mut u.grid, mut b)
+        }
+        fresh = false
+        let n = u.present(rev)
+        if !h.show(mut u, n) { return rescue(a) }
+        // Colours of the part above the view are read while nobody types.
+        let more = a.colours.fill(a.doc, a.top.line)
+        let due = if more { std.perf.now_ns() + 1 } else { 0 }
+        let wait = u.wait_deadline(due)
+        h.sync_input_deadline(u.esc_due)
+        let got = h.read(wait, mut buf)
+        if got < 0 { return rescue(a) }
+        if got == 0 && !more && due != 0 { fresh = true }
+        if due != 0 && !more { fresh = true }
+        u.keys_from_host(h)
+        loop {
+            let ev = u.read_event(buf[0..got.to_u64()])
+            let act = match ev {
+                .None => break,
+                .Key { code, mods, kind, .. } => { if kind == terminal.KEY_RELEASE { continue }; a.key(code, mods) },
+                .Mouse { kind, button, col, row, mods, .. } => { if kind == terminal.MOUSE_MOVE || kind == terminal.MOUSE_RELEASE { continue }; a.mouse(kind, button, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()); Act.None },
+                .Paste { span } => {
+                    let f = u.keys.paste_flags
+                    if f & terminal.PASTE_START != 0 { paste.clear() }
+                    paste.append_copy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()].to_vec())
+                    if f & terminal.PASTE_END == 0 { continue }
+                    a.paste(std.text.from_utf8_lossy(paste))
+                    paste.clear()
+                    Act.None
+                },
+                .Resize { .. } => { a.cols = max(1, u.grid.cols); a.rows = max(2, u.grid.rows); a.top.col = 0; a.follow(); Act.None },
+                .Focus { gained } => if gained { Act.Check } else { Act.None },
+                _ => continue,
+            }
+            fresh = true
+            match act {
+                .None => (),
+                .Quit => return .None,
+                .Copy => if !clip_write(a.clip) { a.say("The clipboard of the Mac did not take it.", true) },
+                .Paste => { let t = clip_read(); a.paste(if t == "" { a.clip.clone() } else { t }) },
+                .Save { path, sure } => save(mut a, path, sure, mut seen),
+                .Check => check(mut a, mut seen),
+            }
+        }
+    }
+    .None
+}
+
+fn save(mut a: App, given: str, sure: bool, mut seen: Seen) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let path = given.clone()
+    if path.starts_with("~/") { path = "${std.sys.Env.var("HOME") ?? "~"}/${given[2..given.len()]}" }
+    path = try { std.sys.Fs.resolve(path)? } catch { _ => path }
+    let now = seen_of(path)
+    if !sure && now.there {
+        if path != a.path || !seen.there { if !seen.there || now != seen { a.input = move path; a.mode = .AskExists; return } }
+        else if now != seen { a.mode = .AskDisk; return }
+    }
+    let text = a.doc.whole()
+    try { save_file(path, text)? } catch { Refused { why } => { a.say("Not saved: $why.", true); return } }
+    seen = seen_of(path)
+    a.doc.saved = a.doc.rev
+    a.doc.group += 1
+    a.last = .Other
+    a.ask_name = false
+    if path != a.path { a.renamed(path) }
+    a.say("Saved", false)
+    if a.kind is .Json && text.len() < 4_000_000 {
+        if json_layout(text, 2) is .Err(e) { a.say("Saved, but it is not valid JSON: line ${place_of(text, e.at).line + 1}, ${e.why}.", true) }
+    }
+}
+
+/// The file may have changed while the person was in another window.
+fn check(mut a: App, mut seen: Seen) needs { std.sys.Fs, std.sys.Process } {
+    if !seen.there { return }
+    let now = seen_of(a.path)
+    if now == seen { return }
+    if !now.there { a.say("The file is gone from the disk. A save writes it again.", true); return }
+    if a.doc.dirty() { a.say("The file has changed on the disk.", true); return }
+    let o = try { open_file(a.path)? } catch { Refused { .. } => return }
+    seen = o.seen
+    let at = a.cur
+    a.set_all(o.text.replace("\r\n", "\n"))
+    a.doc.saved = a.doc.rev
+    a.cur = Pos { line: min(at.line, a.doc.lines - 1), col: 0 }
+    a.follow()
+    a.say("Read again: the file had changed on the disk.", false)
+}
+
+/// Keeps unsaved text beside the file, or in the home folder when that place refuses it. An
+/// earlier kept text is never written over.
+fn rescue(a: App) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if !a.doc.dirty() { return .None }
+    let name = if a.path == "" { "edit-unsaved.txt" } else { "${a.path}.unsaved" }
+    let home = "${std.sys.Env.var("HOME") ?? "/tmp"}/edit-unsaved.txt"
+    for base in [name, home] {
+        for i in 1..100 {
+            let to = if i == 1 { base.clone() } else { "$base-$i" }
+            if seen_of(to).there { continue }
+            let ok = try { save_file(to, a.doc.whole())?; true } catch { Refused { .. } => false }
+            if ok { return .Some(to) }
+            break
+        }
+    }
+    .Some("no file, because the disk refused it")
+}

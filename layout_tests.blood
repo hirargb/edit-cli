@@ -1,0 +1,60 @@
+namespace edit
+
+test "tabs, wide characters and joined ones" {
+    let none = Table {}
+    assert x_of("\ta", 0, 1, none) == 4 && x_of("ab\tc", 0, 3, none) == 4
+    assert x_of("日本", 0, 3, none) == 2
+    assert x_of("e\u{0301}x", 0, 3, none) == 1
+    assert after("e\u{0301}x", 0) == 3 && before("e\u{0301}x", 3) == 0 && before("e\u{0301}x", 4) == 3
+    assert before("日本", 6) == 3 && before("a日", 4) == 1
+    assert byte_at("ab\tc", 0, 4, 3, none) == 2 && byte_at("ab", 0, 2, 9, none) == 2
+}
+
+test "a long line wraps after a space, and a long word is cut" {
+    let rows: Vec<u64> = []
+    rows_of("one two three", 8, mut rows)
+    assert rows == [0, 8]
+    rows_of("abcdefghij", 4, mut rows)
+    assert rows == [0, 4, 8]
+    rows_of("", 4, mut rows)
+    assert rows == [0]
+    assert row_of([0, 4, 8], 4) == 1 && row_of([0, 4, 8], 3) == 0
+}
+
+test "every byte of a table row has its place" {
+    let t = Table { cut: ',' }
+    widen(mut t, "name,age", 40, .None)
+    widen(mut t, "Alexandra,7", 40, .None)
+    assert t.widths == [9, 3]
+    assert x_of("name,age", 0, 5, t) == 12 && x_of("Alexandra,7", 0, 10, t) == 12
+    assert byte_at("name,age", 0, 8, 12, t) == 5
+    assert field_at("a,\"b,c\",d", ',', 4) == (1, 2, 7)
+    let small = Table { cut: ',', widths: [3, 3] }
+    assert x_of("abcdef,x", 0, 7, small) == 6
+    assert sniff("a;b;c,d") == ';' && sniff("plain") == ','
+}
+
+/// The quick way through plain letters must give what counting gives.
+test "the quick way agrees with counting" (seed: u64) {
+    let parts: Vec<str> = ["a", "bc ", "\t", "é", "日", "e\u{0301}", "x"]
+    let s = ""
+    let r = seed * 97 + 5
+    let many = 3 + seed % 3
+    for i in 0..60 { r = (r * 1103515245 + 12345) % 2147483648; s.push(if i < 20 { "a" } else { parts[(r / 9) % (many + 1)] }) }
+    let none = Table {}
+    let w = Walk { at: 0 }
+    while w.at < s.len() {
+        let g = w.next(s, none)
+        assert x_of(s, 0, g.at, none) == g.x
+        if g.w > 0 { assert byte_at(s, 0, s.len(), g.x, none) == g.at }
+    }
+    let a: Vec<Glyph> = []
+    let b: Vec<Glyph> = []
+    for left in 0..40 {
+        seen(s, 0, s.len(), left, left + 12, none, mut a)
+        b.clear()
+        let v = Walk { at: 0 }
+        while v.at < s.len() { let g = v.next(s, none); if g.x >= left + 12 { break }; if g.x + g.w > left { b.push(g) } }
+        assert a == b
+    }
+}

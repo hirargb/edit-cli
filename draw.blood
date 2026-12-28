@@ -1,0 +1,239 @@
+/// Draws the editor into the grid of the terminal library, which sends only the cells that
+/// changed. The colours are the sixteen of the terminal, so they suit its own light or dark look.
+namespace edit
+
+const STRONG: terminal.Attr = terminal.Attr { bits: ui.tokens.ATTR_REVERSE | ui.tokens.ATTR_BOLD }
+
+fn ink(idx: u8, attr: terminal.Attr) -> terminal.Style { terminal.Style { fg: .Ansi { idx }, bg: .Default, attr } }
+fn plain() -> terminal.Style { terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_NONE } }
+fn faint() -> terminal.Style { ink(8, terminal.ATTR_NONE) }
+
+fn style_of(t: syntax.Tone) -> terminal.Style {
+    match t {
+        .Keyword => ink(5, terminal.ATTR_NONE),
+        .StringLit | .Addition => ink(2, terminal.ATTR_NONE),
+        .Comment => ink(8, terminal.ATTR_NONE),
+        .Number | .Constant => ink(3, terminal.ATTR_NONE),
+        .Type | .Info => ink(6, terminal.ATTR_NONE),
+        .Function | .Property => ink(4, terminal.ATTR_NONE),
+        .Deletion => ink(1, terminal.ATTR_NONE),
+        _ => plain(),
+    }
+}
+
+/// What a draw needs again and again.
+pub struct Brush {
+    pub spans: Vec<syntax.Span> = []
+    pub rows: Vec<u64> = []
+    pub glyphs: Vec<Glyph> = []
+    pub hits: Vec<u64> = []
+}
+
+pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
+    if a.table.cut != 0 {
+        // The columns are as wide as what is seen needs.
+        for i in a.top.line..min(a.doc.lines, a.top.line + a.high()) { widen(mut a.table, a.doc.line(i), 40, .None) }
+        a.row(mut g, mut b, 0, 0, 0, 1)
+        let k = Ink { lex: syntax.start("") }
+        let y: u64 = 1
+        for i in max(a.top.line, 1)..a.doc.lines {
+            if y > a.high() { break }
+            let _ = k
+            b.spans.clear()
+            a.row(mut g, mut b, i, 0, y, 1)
+            y += 1
+        }
+    } else {
+        let k = a.colours.at(a.doc, a.top.line)
+        let y: u64 = 0
+        let line = a.top.line
+        let skip = a.top.col
+        while y < a.high() && line < a.doc.lines {
+            k.line(a.kind, a.doc.line(line), mut b.spans)
+            a.rows_at(line, mut b.rows)
+            let n = b.rows.len()
+            for r in min(skip, n - 1)..n {
+                if y >= a.high() { break }
+                a.row(mut g, mut b, line, r, y, n)
+                y += 1
+            }
+            skip = 0
+            line += 1
+        }
+    }
+    a.foot(mut g)
+    if a.mode is .Help { a.help(mut g) }
+}
+
+/// One row of the screen: row `r` of line `line`, at `y`.
+fn App.row(a: App, mut g: terminal.Grid, mut b: Brush, line: u64, r: u64, y: u64, n: u64) {
+    let s = a.doc.line(line)
+    let gut = a.gutter()
+    let wide = a.wide()
+    let here = line == a.cur.line
+    if gut > 0 && r == 0 {
+        let t = "${line + 1}"
+        let _ = terminal.put_str_clipped(mut g, less(gut, t.len() + 2), y, t.len(), t, if here { plain() } else { faint() })
+    }
+    let from = if r < b.rows.len() && n > 1 { b.rows[r] } else { 0 }
+    let to = if n > 1 && r + 1 < n { b.rows[r + 1] } else { s.len() }
+    let left = if n > 1 { 0 } else { a.left }
+    seen(s, from, to, left, left + wide, a.table, mut b.glyphs)
+    let (sa, sb) = a.marked(line, s.len())
+    // The matches of the search that lie in what is seen.
+    b.hits.clear()
+    let q = a.query.len()
+    if q > 0 && b.glyphs.len() > 0 {
+        let at = less(b.glyphs[0].at, q)
+        let end = min(s.len(), b.glyphs[b.glyphs.len() - 1].end + q)
+        let any = any_case(a.query)
+        while find_in(s, at, end, a.query, any) is .Some(p) { b.hits.push(p); at = p + q }
+    }
+    let head = a.table.cut != 0 && line == 0
+    let k: u64 = 0
+    let h: u64 = 0
+    let i: u64 = 0
+    while i < b.glyphs.len() {
+        let c = b.glyphs[i]
+        if c.kind is .Hidden { i += 1; continue }
+        let style = a.style_at(b, c.at, mut k, mut h, q, sa, sb, head)
+        let x = gut + less(c.x, left)
+        match c.kind {
+            .Text => {
+                // Letters of one style go out together.
+                let e = i + 1
+                while e < b.glyphs.len() && b.glyphs[e].kind is .Text && b.glyphs[e].at == b.glyphs[e - 1].end {
+                    let next = a.style_at(b, b.glyphs[e].at, mut k, mut h, q, sa, sb, head)
+                    if next != style { break }
+                    e += 1
+                }
+                if c.x >= left { let _ = terminal.put_str_range(mut g, x, y, less(gut + wide, x), s, c.at, b.glyphs[e - 1].end, style) }
+                i = e
+                continue
+            },
+            .Tab => if style.attr != terminal.ATTR_NONE { terminal.clear_rect(mut g, terminal.rect(x, y, min(c.w, less(gut + wide, x)), 1), style) },
+            .Control => {
+                let v = s.byte(c.at).to_u32()
+                let t = ""
+                t.push_scalar(if v == 127 { 0x2421 } else { 0x2400 + v })
+                let _ = terminal.put_str_clipped(mut g, x, y, 1, t, if style.attr != terminal.ATTR_NONE { style } else { ink(1, terminal.ATTR_NONE) })
+            },
+            .Bar => { let _ = terminal.put_str_clipped(mut g, x, y, 1, "│", if c.at >= sa && c.at < sb { style } else { faint() }) },
+            .Hidden => (),
+        }
+        i += 1
+    }
+    if here && a.mode is .Edit {
+        // The cursor at the end of a full row waits on its last cell.
+        let mine = a.cur.col >= from && (a.cur.col < to || to == s.len())
+        if mine {
+            let x = x_of(s, from, a.cur.col, a.table)
+            if x >= left { terminal.set_cursor(mut g, min(gut + x - left, a.cols - 1), y, x - left <= wide) }
+        }
+    }
+    // A selected line end shows as one marked cell.
+    if sb > s.len() && to == s.len() {
+        let x = x_of(s, from, s.len(), a.table)
+        if x >= left && x - left < wide { terminal.clear_rect(mut g, terminal.rect(gut + x - left, y, 1, 1), terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_REVERSE }) }
+    }
+}
+
+/// The part of a line that is selected. An end past the line means that its line end is selected too.
+fn App.marked(a: App, line: u64, n: u64) -> (u64, u64) {
+    if a.range() is .Some(r) {
+        let (x, y) = r
+        if line >= x.line && line <= y.line { return (if line == x.line { x.col } else { 0 }, if line == y.line { y.col } else { n + 1 }) }
+    }
+    (0, 0)
+}
+
+fn App.style_at(a: App, b: Brush, at: u64, mut k: u64, mut h: u64, q: u64, sa: u64, sb: u64, head: bool) -> terminal.Style {
+    while k < b.spans.len() && b.spans[k].end <= at { k += 1 }
+    let style = if head { terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_BOLD } }
+        else if k < b.spans.len() && b.spans[k].start <= at { style_of(b.spans[k].tone) } else { plain() }
+    if at >= sa && at < sb { return terminal.Style { fg: style.fg, bg: .Default, attr: terminal.ATTR_REVERSE } }
+    while h < b.hits.len() && b.hits[h] + q <= at { h += 1 }
+    if h < b.hits.len() && b.hits[h] <= at { return terminal.Style { fg: .Ansi { idx: 0 }, bg: .Ansi { idx: 3 }, attr: terminal.ATTR_NONE } }
+    style
+}
+
+fn App.question(a: App) -> str {
+    match a.mode {
+        .Find => "Find: ", .From => "Replace: ", .To => "With: ", .Line => "Go to line: ", .Name => "Save as: ",
+        .AskQuit => "Not saved. S saves, Y leaves without it, N stays.",
+        .AskDisk => "The file has changed on the disk. Save over it? Y or N",
+        .AskExists => "That file exists already. Save over it? Y or N",
+        _ => "",
+    }
+}
+
+/// The bar at the foot.
+fn App.foot(a: App, mut g: terminal.Grid) {
+    let y = a.rows - 1
+    let base = terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_REVERSE }
+    terminal.clear_rect(mut g, terminal.rect(0, y, a.cols, 1), base)
+    let q = a.question()
+    if q != "" {
+        let x = terminal.put_str_clipped(mut g, 1, y, less(a.cols, 2), q, base)
+        if a.mode is .AskQuit | .AskDisk | .AskExists { terminal.hide_cursor(mut g); return }
+        let room = less(a.cols, x + 1)
+        let from: u64 = 0
+        while ui.tokens.str_width_with(a.input[from..a.input.len()], .Unicode) + 1 > room && from < a.input.len() { from = after(a.input, from) }
+        let e = terminal.put_str_range(mut g, x, y, room, a.input, from, a.input.len(), base)
+        terminal.set_cursor(mut g, min(e, a.cols - 1), y, true)
+        if a.note != "" && e + a.note.len() + 3 < a.cols { let _ = terminal.put_str_clipped(mut g, a.cols - a.note.len() - 1, y, a.note.len(), a.note, base) }
+        return
+    }
+    let name = if a.path == "" { "New text" } else { a.path }
+    let short = match std.bytes.rfind_byte(name, '/') { .Some(p) => name[p + 1..name.len()], .None => name }
+    let mark = if a.doc.dirty() { " *" } else { "" }
+    let col = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {}) + 1
+    let n = if a.doc.lines > 1 && a.doc.len_of(a.doc.lines - 1) == 0 { a.doc.lines - 1 } else { a.doc.lines }
+    let place = "${a.cur.line + 1}:$col  $n ${if n == 1 { "line" } else { "lines" }}  F1 keys"
+    let e = terminal.put_str_clipped(mut g, 1, y, less(a.cols, 2), "$short$mark", terminal.Style { fg: .Default, bg: .Default, attr: STRONG })
+    if a.note != "" { e = terminal.put_str_clipped(mut g, e + 2, y, less(a.cols, e + 3), a.note, if a.bad { terminal.Style { fg: .Ansi { idx: 1 }, bg: .Default, attr: STRONG } } else { base }) }
+    if e + place.len() + 3 < a.cols { let _ = terminal.put_str_clipped(mut g, a.cols - place.len() - 1, y, place.len(), place, base) }
+}
+
+pub const KEYS: [(str, str); 22] = [
+    ("Ctrl S", "Save"),
+    ("Ctrl O", "Save under another name"),
+    ("Ctrl Q", "Leave"),
+    ("Ctrl Z", "Undo"),
+    ("Ctrl Y", "Redo"),
+    ("Ctrl C  X  V", "Copy, cut, paste"),
+    ("Ctrl A", "Select all"),
+    ("Shift arrows", "Select, also with the mouse"),
+    ("Ctrl F", "Find"),
+    ("Ctrl N  P", "Next or previous match"),
+    ("Ctrl R", "Replace all"),
+    ("Ctrl G", "Go to a line"),
+    ("Alt arrows", "Go by words, move a line up or down"),
+    ("Ctrl D", "Double the line"),
+    ("Ctrl K", "Delete the line"),
+    ("Ctrl /", "Comment the line or take that away"),
+    ("Tab", "Indent, or the next cell of a table"),
+    ("Shift Tab", "Less indent, or the previous cell"),
+    ("Ctrl E", "Wrap long lines or let them run on"),
+    ("Ctrl J", "Lay out JSON and check it"),
+    ("Ctrl T", "CSV as a table or as text"),
+    ("Esc", "Close this"),
+]
+
+fn App.help(a: App, mut g: terminal.Grid) {
+    let w = min(a.cols, 58)
+    let h = min(a.rows, KEYS.len() + 2)
+    let x = (a.cols - w) / 2
+    let y = (a.rows - h) / 2
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, h), plain())
+    let box = terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_REVERSE }
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, 1), box)
+    terminal.clear_rect(mut g, terminal.rect(x, y + h - 1, w, 1), box)
+    let _ = terminal.put_str_clipped(mut g, x + 2, y, less(w, 4), "Keys", box)
+    for i in 0..less(h, 2) {
+        let (k, what) = KEYS[i]
+        let _ = terminal.put_str_clipped(mut g, x + 2, y + 1 + i, 15, k, terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_BOLD })
+        let _ = terminal.put_str_clipped(mut g, x + 18, y + 1 + i, less(w, 20), what, plain())
+    }
+    terminal.hide_cursor(mut g)
+}

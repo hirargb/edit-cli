@@ -1,0 +1,90 @@
+namespace edit
+
+fn whole(d: Doc) -> str { d.whole() }
+fn at(line: u64, col: u64) -> Pos { Pos { line, col } }
+
+test "a file comes back byte for byte" {
+    for s in ["", "\n", "a", "a\n", "a\n\nb", "\n\n\n", "a\r\nb\r\n", "a\r\nb\n", "x\ry\n", "\u{FEFF}hi\n", "\u{FEFF}a\r\nb"] {
+        assert Doc.new(s.clone()).whole() == s
+    }
+}
+
+test "lines" {
+    let d = Doc.new("one\ntwo\n\nfour")
+    assert d.lines == 4
+    assert d.line(0) == "one" && d.line(1) == "two" && d.line(2) == "" && d.line(3) == "four"
+    let e = Doc.new("a\r\nb\r\n")
+    assert e.crlf && e.lines == 3 && e.line(0) == "a"
+}
+
+test "typing, new lines, undo and redo" {
+    let d = Doc.new("hello\nworld")
+    let p = d.replace(at(0, 5), at(0, 5), " a", at(0, 5), true)
+    p = d.replace(p, p, "b", p, true)
+    assert d.line(0) == "hello ab" && p == at(0, 8) && d.undo.len() == 1
+    d.group += 1
+    p = d.replace(p, p, "\nx\ny", p, false)
+    assert d.whole() == "hello ab\nx\ny\nworld" && p == at(2, 1)
+    d.group += 1
+    p = d.replace(at(0, 0), at(3, 5), "", p, false)
+    assert d.whole() == "" && d.lines == 1
+    assert d.undo_one() is .Some(q) && q == at(2, 1)
+    assert d.whole() == "hello ab\nx\ny\nworld"
+    let _ = d.undo_one()
+    assert d.whole() == "hello ab\nworld"
+    assert d.undo_one() is .Some(r) && r == at(0, 5)
+    assert d.whole() == "hello\nworld" && d.undo_one() is .None
+    let _ = d.redo_one(); let _ = d.redo_one(); let _ = d.redo_one()
+    assert d.whole() == "" && d.redo_one() is .None
+}
+
+/// Random edits against a plain text that is edited the simple way, then all of them undone and done again.
+test "a thousand edits agree with a plain text" (seed: u64) {
+    let r = seed * 7919 + 13
+    let text = ""
+    for i in 0..3000 { text.push("line $i of the text\n") }
+    let first = text.clone()
+    let d = Doc.new(text.clone())
+    let words: Vec<str> = ["x", "", "\n", "two\nlines", "é", "a longer piece\n\n of text\n"]
+    for step in 0..400 {
+        r = (r * 1103515245 + 12345) % 2147483648
+        let line = (r / 7) % d.lines
+        r = (r * 1103515245 + 12345) % 2147483648
+        let gone = if r % 50 == 0 { 700 } else { r % 3 }
+        let to = min(d.lines - 1, line + gone)
+        let a = at(line, 0)
+        let b = if to == line { at(line, 0) } else { at(to, 0) }
+        let w = words[(r / 11) % words.len()].clone()
+        if step % 40 == 0 {
+            // The plain text is slow, so it is held against the document now and then.
+            let i = d.text(at(0, 0), a).len()
+            let j = d.text(at(0, 0), b).len()
+            let plain = d.whole()
+            let want = "${plain[0..i]}$w${plain[j..plain.len()]}"
+            let _ = d.replace(a, b, w, a, false)
+            assert d.whole() == want
+        } else { let _ = d.replace(a, b, w, a, false) }
+        d.group += 1
+        let n: u64 = 0
+        for c in d.chunks { n += c.n }
+        assert n == d.lines
+    }
+    let last = d.whole()
+    while d.undo_one() is .Some(_) {}
+    assert d.whole() == first
+    while d.redo_one() is .Some(_) {}
+    assert d.whole() == last
+}
+
+test "search goes both ways, and small letters find capitals" {
+    let d = Doc.new("Alpha beta\nalpha\nBETA alpha")
+    assert d.find(at(0, 0), "alpha") is .Some(a) && a == at(0, 0)
+    assert d.find(at(0, 1), "alpha") is .Some(b) && b == at(1, 0)
+    assert d.find(at(1, 1), "alpha") is .Some(c) && c == at(2, 5)
+    assert d.find(at(2, 6), "alpha") is .None
+    assert d.find(at(0, 0), "BETA") is .Some(e) && e == at(2, 0)
+    assert d.find_back(at(2, 5), "alpha") is .Some(f) && f == at(1, 0)
+    assert d.find_back(at(0, 0), "alpha") is .None
+    assert d.count("alpha", at(1, 0), 100) == (3, 1)
+    assert d.count("a", at(0, 0), 4) == (4, 0)
+}
