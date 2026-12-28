@@ -18,7 +18,7 @@ def read(n): return open(n,'rb').read()
 def C(c): return bytes([ord(c.upper())-64])
 UP,DOWN,RIGHT,LEFT=b'\x1b[A',b'\x1b[B',b'\x1b[C',b'\x1b[D'
 def go(*a,cols=80,rows=24,env=None):
-    t=Term([E,*a],cols,rows,env,D); t.read(0.25); return t
+    t=Term([E,'-t',*a],cols,rows,env,D); t.read(0.25); return t
 
 t=go('new.txt'); t.send('hello\rworld').send(C('s'),0.2)
 ok('a new file is typed and saved',os.path.exists('new.txt') and read('new.txt')==b'hello\nworld','\n'+t.show())
@@ -52,9 +52,9 @@ for f in ('w.docx','w.doc'):
 
 write('old.txt','caf\u00e9\n'.encode('cp1252')); t=go('old.txt'); ok('an old encoding opens',"café" in t.show(),t.show()); t.send(C('q')); t.end()
 for n,b,why in (('x.bin',b'ab\0cd','not a text file'),('u16.txt','hi'.encode('utf-16'),'UTF-16')):
-    write(n,b); p=subprocess.run([E,n],capture_output=True,text=True); ok(f'{n} is refused with a reason',p.returncode==1 and why in p.stderr,p.stderr)
+    write(n,b); p=subprocess.run([E,'-t',n],capture_output=True,text=True); ok(f'{n} is refused with a reason',p.returncode==1 and why in p.stderr,p.stderr)
 for n,why in (('.','it is a folder'),('no/x.txt','no such folder')):
-    p=subprocess.run([E,n],capture_output=True,text=True); ok(f'{n} is refused',p.returncode==1 and why in p.stderr,p.stderr)
+    p=subprocess.run([E,'-t',n],capture_output=True,text=True); ok(f'{n} is refused',p.returncode==1 and why in p.stderr,p.stderr)
 
 fake=os.path.join(D,'bin'); os.mkdir(fake)
 for n in ('pbcopy','pbpaste'): write(f'bin/{n}',f'#!/bin/sh\nexec /usr/bin/{n} -pboard ruler\n'); os.chmod(f'bin/{n}',0o755)
@@ -88,7 +88,7 @@ ok('a new window size is followed',t.g[9][1]=='l' and 'F1 keys' in t.show(),t.sh
 
 a=b'A'*3_000_000+b'\n'; b=b'B'+a; write('k.txt',a); whole=0; random.seed(3)
 for i in range(12):
-    write('k.txt',a); t=Term([E,'k.txt'],80,24,None,D); t.read(0.15); t.send('B',0.05); os.write(t.fd,C('s')); time.sleep(random.random()*0.02); os.kill(t.pid,signal.SIGKILL); os.waitpid(t.pid,0); whole+=read('k.txt') in (a,b)
+    write('k.txt',a); t=Term([E,'-t','k.txt'],80,24,None,D); t.read(0.15); t.send('B',0.05); os.write(t.fd,C('s')); time.sleep(random.random()*0.02); os.kill(t.pid,signal.SIGKILL); os.waitpid(t.pid,0); whole+=read('k.txt') in (a,b)
 ok('a kill in the middle of a save leaves the old text or the new one',whole==12,whole)
 shutil.rmtree(D)
 print(f'\n{good} passed, {bad} failed'); sys.exit(bad>0)

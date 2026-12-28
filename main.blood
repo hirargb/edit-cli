@@ -1,9 +1,9 @@
-/// `edit`: a small, fast text editor for the terminal.
+/// `edit`: a small, fast text editor. The command opens a window, or stays in the terminal with -t.
 namespace edit
 
-const HELP: str = "edit [+LINE] [FILE]
+const HELP: str = "edit [-t] [-w] [+LINE] [FILE]
 
-Opens a text file in the terminal: code, JSON, text, Markdown, CSV and TSV,
+Opens a text file in a window: code, JSON, text, Markdown, CSV and TSV,
 and the words of DOC, DOCX, RTF and ODT files. A new name makes a new file.
 
   edit notes.md        open a file
@@ -11,10 +11,15 @@ and the words of DOC, DOCX, RTF and ODT files. A new name makes a new file.
   edit main.rs:120     the same
   edit                 start a new text
 
+  -w, --wait           the command ends when the window closes, for git and others
+  -t, --terminal       open in the terminal instead of a window
+
 F1 in the editor shows the keys.
 "
 
-struct Asked { file: str = "", line: u64 = 0 }
+const VERSION: str = "edit 0.2.0\n"
+
+struct Asked { file: str = "", line: u64 = 0, wait: bool = false, terminal: bool = false, inside: bool = false }
 
 fn number(s: str) -> Option<u64> {
     if s.len() == 0 || s.len() > 9 { return .None }
@@ -27,6 +32,7 @@ fn number(s: str) -> Option<u64> {
 fn ask(args: Vec<str>, there: |str| -> bool) -> Option<Asked> {
     let a = Asked {}
     for s in args {
+        match s { "-w" | "--wait" => { a.wait = true; continue }, "-t" | "--terminal" => { a.terminal = true; continue }, "--inside" => { a.inside = true; continue }, _ => () }
         if s.starts_with("+") && number(s[1..s.len()]) is .Some(n) { a.line = n; continue }
         if a.file != "" { return .None }
         a.file = s.clone()
@@ -43,15 +49,15 @@ fn ask(args: Vec<str>, there: |str| -> bool) -> Option<Asked> {
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost,
     } { run(std.os.args()) }
 }
 
 fn tell(s: str) -> u8 needs { std.sys.Stdio } { try { std.sys.Stdio.write_out(s)?; 0 } catch { _ => 1 } }
 
-fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost } {
     if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") { return tell(HELP) }
-    if args.len() == 1 && args[0] == "--version" { return tell("edit 0.1.0\n") }
+    if args.len() == 1 && args[0] == "--version" { return tell(VERSION) }
     let .Some(asked) = ask(args, { p => seen_of(p).there }) else { std.sys.Stdio.eprintln("edit: one file at a time. `edit --help` shows how."); return 2 }
     let seen = Seen {}
     let a = if asked.file == "" { App.new("", "", "") } else {
@@ -63,9 +69,17 @@ fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std
         one.say(note, false)
         one
     }
+    if asked.line > 0 { a.cur.line = min(asked.line, a.doc.lines) - 1 }
+    if !asked.terminal {
+        if asked.wait || asked.inside { return window(move a, seen) }
+        // The window is a program of its own, so the terminal is free at once and may close.
+        let more: Vec<str> = if asked.line > 0 { ["+${asked.line}"] } else { [] }
+        if asked.file != "" { more.push(asked.file.clone()) }
+        if !apart(more) { std.sys.Stdio.eprintln("edit: the window did not open."); return 1 }
+        return 0
+    }
     let h = terminal.Host.open()
     if !h.is_tty() { let _ = terminal.Host.close(move h); std.sys.Stdio.eprintln("edit: it needs a terminal."); return 1 }
-    if asked.line > 0 { a.cur.line = min(asked.line, a.doc.lines) - 1 }
     // Without this a closed window ends the program before it can keep the unsaved text.
     let hup: Option<std.sys.SignalWatcher> = try { .Some(std.sys.Signals.open([std.sys.Signal.Hup])?) } catch { _ => .None }
     let end = work(mut h, mut a, mut seen)
@@ -136,6 +150,7 @@ fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
                 .Paste => { let t = clip_read(); a.paste(if t == "" { a.clip.clone() } else { t }) },
                 .Save { path, sure } => save(mut a, path, sure, mut seen),
                 .Check => check(mut a, mut seen),
+                .Open { .. } => (),
             }
         }
     }
@@ -199,3 +214,80 @@ fn rescue(a: App) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } 
     }
     .Some("no file, because the disk refused it")
 }
+
+/// Starts this program again as a window that lives on without the terminal.
+fn apart(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    // A bare name is looked up on the PATH again, as the shell did.
+    let .Some(raw) = std.os.argv0_bytes() else { return false }
+    let me = std.text.from_utf8_lossy(raw.view_of())
+    let cmd = std.sys.command(me)
+    cmd.args = ["--inside"]
+    for s in args { cmd.args.push(s.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = try { std.sys.spawn_io(cmd, how)? } catch { _ => return false }
+    match move std.sys.IoChild.detach(move child) { .Ok(_) => true, .Err(std.sys.IoDetachError { child: left, .. }) => { std.sys.IoChild.abort(move left); false } }
+}
+
+/// Whether the Mac shows light windows. It writes the word Dark into its settings for the other look.
+fn light() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    try { let b = std.sys.Fs.read("$home/Library/Preferences/.GlobalPreferences.plist")?; find_in(b.view_of(), 0, b.len(), "Dark", false) is .None } catch { _ => true }
+}
+
+fn window(move a: App, seen: Seen) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost } {
+    a.window = true
+    let w = Win { app: move a, seen, light: light() }
+    w.fit()
+    w.app.follow()
+    w.ready()
+    let r = ui.app.Runner.open<ui.app.Main, Said>()
+    defer r.close()
+    let first = true
+    loop {
+        let more = r.next(
+            mut w,
+            { s, mut sh => {
+                sh.window_with(ui.app.MAIN, s.title(), ui.app.WindowSpec {
+                    kind: .Standard { initial_size: ui.app.Size.new(920.0, 680.0), min: .Some(ui.app.Size.new(360.0, 200.0)), tabbed: true },
+                    theme: if s.light { .Light } else { .Dark },
+                })
+                sh.on_close(.Close)
+                sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
+                if s.focused && s.blinks < BLINKS { sh.every("blink", std.time.millis(530), .Blink) }
+                if s.pulls() { sh.every("pull", std.time.millis(30), .Pull) }
+            } },
+            { _id, s, mut v => s.draw(mut v) },
+            { mut s, move m, mut cmds => {
+                let act = Act.None
+                if m is .Blink { s.blinks += 1 } else { act = s.take(move m); cmds.focus(spot()) }
+                match act {
+                    .None => (),
+                    .Quit => cmds.quit(),
+                    .Copy => if !ui.engine.host_clipboard_write(s.host, s.app.clip) { s.app.say("The clipboard did not take it.", true) },
+                    .Paste => { let t = ui.engine.host_clipboard_read(s.host) ?? s.app.clip.clone(); s.app.paste(t) },
+                    .Save { path, sure } => { save(mut s.app, path, sure, mut s.seen); if s.app.leaving && !s.app.doc.dirty() { cmds.quit() } },
+                    .Check => { s.light = light(); check(mut s.app, mut s.seen) },
+                    .Open { path } => { let p = home(path); if !apart([p]) { s.app.say("It did not open.", true) } },
+                }
+                s.ready()
+            } },
+        )
+        if !more { break }
+        if first {
+            first = false
+            w.host = r.window_handle(ui.app.MAIN)
+            let _ = r.with_window(ui.app.MAIN) { mut sh =>
+                let _ = sh.set_cursor(.Text)
+                w.cw = sh.measure_text("0000000000", w.size, ui.FACE_MONO, "") / 10.0
+            }
+            w.fit()
+            w.app.follow()
+            r.invalidate_all()
+        }
+        let spot_of = w.caret()
+        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ime_cursor(spot_of) }
+    }
+    0
+}
+
+fn home(path: str) -> str needs { std.sys.Env } { if path.starts_with("~/") { "${std.sys.Env.var("HOME") ?? "~"}/${path[2..path.len()]}" } else { path.clone() } }

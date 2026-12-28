@@ -8,17 +8,22 @@ fn ink(idx: u8, attr: terminal.Attr) -> terminal.Style { terminal.Style { fg: .A
 fn plain() -> terminal.Style { terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_NONE } }
 fn faint() -> terminal.Style { ink(8, terminal.ATTR_NONE) }
 
-fn style_of(t: syntax.Tone) -> terminal.Style {
+/// The kinds of colour, as numbers: 1 word of the language, 2 text in quotes, 3 remark, 4 number,
+/// 5 type, 6 name, 7 fault.
+pub fn tone_code(t: syntax.Tone) -> u8 {
     match t {
-        .Keyword => ink(5, terminal.ATTR_NONE),
-        .StringLit | .Addition => ink(2, terminal.ATTR_NONE),
-        .Comment => ink(8, terminal.ATTR_NONE),
-        .Number | .Constant => ink(3, terminal.ATTR_NONE),
-        .Type | .Info => ink(6, terminal.ATTR_NONE),
-        .Function | .Property => ink(4, terminal.ATTR_NONE),
-        .Deletion => ink(1, terminal.ATTR_NONE),
-        _ => plain(),
+        .Keyword => 1, .StringLit | .Addition => 2, .Comment => 3, .Number | .Constant => 4,
+        .Type | .Info => 5, .Function | .Property => 6, .Deletion => 7, _ => 0,
     }
+}
+
+const INKS: [u8; 8] = [0, 5, 2, 8, 3, 6, 4, 1]
+
+fn style_of(l: Look) -> terminal.Style {
+    let style = if l.head { terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_BOLD } } else if l.tone > 0 { ink(INKS[l.tone.to_u64()], terminal.ATTR_NONE) } else { plain() }
+    if l.picked { return terminal.Style { fg: style.fg, bg: .Default, attr: terminal.ATTR_REVERSE } }
+    if l.hit { return terminal.Style { fg: .Ansi { idx: 0 }, bg: .Ansi { idx: 3 }, attr: terminal.ATTR_NONE } }
+    style
 }
 
 /// What a draw needs again and again.
@@ -27,7 +32,17 @@ pub struct Brush {
     pub rows: Vec<u64> = []
     pub glyphs: Vec<Glyph> = []
     pub hits: Vec<u64> = []
+    pub parts: Vec<Part> = []
+    /// Letters beyond ASCII stay parts of their own, so that a window can put each in its place.
+    pub alone: bool = false
 }
+
+/// A piece of a row that is drawn in one go: columns `x` to `x + w`, bytes `at` to `end`.
+@derive(Copy)
+pub struct Part { pub x: u64, pub w: u64, pub at: u64, pub end: u64, pub kind: GlyphKind, pub look: Look }
+
+@derive(Copy, Eq)
+pub struct Look { pub tone: u8 = 0, pub picked: bool = false, pub hit: bool = false, pub head: bool = false }
 
 pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
     if a.table.cut != 0 {
@@ -65,23 +80,23 @@ pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
     if a.mode is .Help { a.help(mut g) }
 }
 
-/// One row of the screen: row `r` of line `line`, at `y`.
-fn App.row(a: App, mut g: terminal.Grid, mut b: Brush, line: u64, r: u64, y: u64, n: u64) {
-    let s = a.doc.line(line)
-    let gut = a.gutter()
-    let wide = a.wide()
-    let here = line == a.cur.line
-    if gut > 0 && r == 0 {
-        let t = "${line + 1}"
-        let _ = terminal.put_str_clipped(mut g, less(gut, t.len() + 2), y, t.len(), t, if here { plain() } else { faint() })
-    }
+/// The bytes of row `r` of a line that has `n` rows. `b.rows` holds where its rows start.
+pub fn App.row_span(a: App, b: Brush, line: u64, r: u64, n: u64) -> (u64, u64) {
     let from = if r < b.rows.len() && n > 1 { b.rows[r] } else { 0 }
-    let to = if n > 1 && r + 1 < n { b.rows[r + 1] } else { s.len() }
+    let to = if n > 1 && r + 1 < n { b.rows[r + 1] } else { a.doc.len_of(line) }
+    (from, to)
+}
+
+/// Fills `b.parts` with what is seen of a row. The colours of the line are in `b.spans`.
+pub fn App.parts(a: App, mut b: Brush, line: u64, r: u64, n: u64) {
+    let s = a.doc.line(line)
+    let (from, to) = a.row_span(b, line, r, n)
     let left = if n > 1 { 0 } else { a.left }
-    seen(s, from, to, left, left + wide, a.table, mut b.glyphs)
+    seen(s, from, to, left, left + a.wide(), a.table, mut b.glyphs)
     let (sa, sb) = a.marked(line, s.len())
     // The matches of the search that lie in what is seen.
     b.hits.clear()
+    b.parts.clear()
     let q = a.query.len()
     if q > 0 && b.glyphs.len() > 0 {
         let at = less(b.glyphs[0].at, q)
@@ -92,36 +107,56 @@ fn App.row(a: App, mut g: terminal.Grid, mut b: Brush, line: u64, r: u64, y: u64
     let head = a.table.cut != 0 && line == 0
     let k: u64 = 0
     let h: u64 = 0
-    let i: u64 = 0
-    while i < b.glyphs.len() {
+    for i in 0..b.glyphs.len() {
         let c = b.glyphs[i]
-        if c.kind is .Hidden { i += 1; continue }
-        let style = a.style_at(b, c.at, mut k, mut h, q, sa, sb, head)
+        if c.kind is .Hidden { continue }
+        while k < b.spans.len() && b.spans[k].end <= c.at { k += 1 }
+        while h < b.hits.len() && b.hits[h] + q <= c.at { h += 1 }
+        let look = Look {
+            tone: if !head && k < b.spans.len() && b.spans[k].start <= c.at { tone_code(b.spans[k].tone) } else { 0 },
+            picked: c.at >= sa && c.at < sb,
+            hit: h < b.hits.len() && b.hits[h] <= c.at,
+            head,
+        }
+        if c.kind is .Text && b.parts.len() > 0 && !(b.alone && c.end - c.at > 1) {
+            let j = b.parts.len() - 1
+            let p = b.parts[j]
+            // Letters of one look go out together.
+            if p.kind is .Text && p.end == c.at && p.look == look && p.x + p.w == c.x && !(b.alone && s.byte(p.at) >= 128) {
+                b.parts[j].end = c.end
+                b.parts[j].w = p.w + c.w
+                continue
+            }
+        }
+        b.parts.push(Part { x: c.x, w: c.w, at: c.at, end: c.end, kind: c.kind, look })
+    }
+}
+
+/// One row of the screen: row `r` of line `line`, at `y`.
+fn App.row(a: App, mut g: terminal.Grid, mut b: Brush, line: u64, r: u64, y: u64, n: u64) {
+    let s = a.doc.line(line)
+    let gut = a.gutter()
+    let wide = a.wide()
+    let here = line == a.cur.line
+    if gut > 0 && r == 0 {
+        let t = "${line + 1}"
+        let _ = terminal.put_str_clipped(mut g, less(gut, t.len() + 2), y, t.len(), t, if here { plain() } else { faint() })
+    }
+    let (from, to) = a.row_span(b, line, r, n)
+    let left = if n > 1 { 0 } else { a.left }
+    a.parts(mut b, line, r, n)
+    let (_, sb) = a.marked(line, s.len())
+    for i in 0..b.parts.len() {
+        let c = b.parts[i]
+        let style = style_of(c.look)
         let x = gut + less(c.x, left)
         match c.kind {
-            .Text => {
-                // Letters of one style go out together.
-                let e = i + 1
-                while e < b.glyphs.len() && b.glyphs[e].kind is .Text && b.glyphs[e].at == b.glyphs[e - 1].end {
-                    let next = a.style_at(b, b.glyphs[e].at, mut k, mut h, q, sa, sb, head)
-                    if next != style { break }
-                    e += 1
-                }
-                if c.x >= left { let _ = terminal.put_str_range(mut g, x, y, less(gut + wide, x), s, c.at, b.glyphs[e - 1].end, style) }
-                i = e
-                continue
-            },
+            .Text => if c.x >= left { let _ = terminal.put_str_range(mut g, x, y, less(gut + wide, x), s, c.at, c.end, style) },
             .Tab => if style.attr != terminal.ATTR_NONE { terminal.clear_rect(mut g, terminal.rect(x, y, min(c.w, less(gut + wide, x)), 1), style) },
-            .Control => {
-                let v = s.byte(c.at).to_u32()
-                let t = ""
-                t.push_scalar(if v == 127 { 0x2421 } else { 0x2400 + v })
-                let _ = terminal.put_str_clipped(mut g, x, y, 1, t, if style.attr != terminal.ATTR_NONE { style } else { ink(1, terminal.ATTR_NONE) })
-            },
-            .Bar => { let _ = terminal.put_str_clipped(mut g, x, y, 1, "│", if c.at >= sa && c.at < sb { style } else { faint() }) },
+            .Control => { let _ = terminal.put_str_clipped(mut g, x, y, 1, control(s.byte(c.at)), if style.attr != terminal.ATTR_NONE { style } else { ink(1, terminal.ATTR_NONE) }) },
+            .Bar => { let _ = terminal.put_str_clipped(mut g, x, y, 1, "│", if c.look.picked { style } else { faint() }) },
             .Hidden => (),
         }
-        i += 1
     }
     if here && a.mode is .Edit {
         // The cursor at the end of a full row waits on its last cell.
@@ -138,8 +173,15 @@ fn App.row(a: App, mut g: terminal.Grid, mut b: Brush, line: u64, r: u64, y: u64
     }
 }
 
+/// A sign for a character that has no shape of its own.
+pub fn control(b: u8) -> str {
+    let t = ""
+    t.push_scalar(if b == 127 { 0x2421 } else { 0x2400 + b.to_u32() })
+    t
+}
+
 /// The part of a line that is selected. An end past the line means that its line end is selected too.
-fn App.marked(a: App, line: u64, n: u64) -> (u64, u64) {
+pub fn App.marked(a: App, line: u64, n: u64) -> (u64, u64) {
     if a.range() is .Some(r) {
         let (x, y) = r
         if line >= x.line && line <= y.line { return (if line == x.line { x.col } else { 0 }, if line == y.line { y.col } else { n + 1 }) }
@@ -147,19 +189,9 @@ fn App.marked(a: App, line: u64, n: u64) -> (u64, u64) {
     (0, 0)
 }
 
-fn App.style_at(a: App, b: Brush, at: u64, mut k: u64, mut h: u64, q: u64, sa: u64, sb: u64, head: bool) -> terminal.Style {
-    while k < b.spans.len() && b.spans[k].end <= at { k += 1 }
-    let style = if head { terminal.Style { fg: .Default, bg: .Default, attr: terminal.ATTR_BOLD } }
-        else if k < b.spans.len() && b.spans[k].start <= at { style_of(b.spans[k].tone) } else { plain() }
-    if at >= sa && at < sb { return terminal.Style { fg: style.fg, bg: .Default, attr: terminal.ATTR_REVERSE } }
-    while h < b.hits.len() && b.hits[h] + q <= at { h += 1 }
-    if h < b.hits.len() && b.hits[h] <= at { return terminal.Style { fg: .Ansi { idx: 0 }, bg: .Ansi { idx: 3 }, attr: terminal.ATTR_NONE } }
-    style
-}
-
-fn App.question(a: App) -> str {
+pub fn App.question(a: App) -> str {
     match a.mode {
-        .Find => "Find: ", .From => "Replace: ", .To => "With: ", .Line => "Go to line: ", .Name => "Save as: ",
+        .Find => "Find: ", .From => "Replace: ", .To => "With: ", .Line => "Go to line: ", .Name => "Save as: ", .Open => "Open: ",
         .AskQuit => "Not saved. S saves, Y leaves without it, N stays.",
         .AskDisk => "The file has changed on the disk. Save over it? Y or N",
         .AskExists => "That file exists already. Save over it? Y or N",
@@ -178,9 +210,9 @@ fn App.foot(a: App, mut g: terminal.Grid) {
         if a.mode is .AskQuit | .AskDisk | .AskExists { terminal.hide_cursor(mut g); return }
         let room = less(a.cols, x + 1)
         let from: u64 = 0
-        while ui.tokens.str_width_with(a.input[from..a.input.len()], .Unicode) + 1 > room && from < a.input.len() { from = after(a.input, from) }
+        while ui.tokens.str_width_with(a.input[from..a.at], .Unicode) + 1 > room && from < a.at { from = after(a.input, from) }
         let e = terminal.put_str_range(mut g, x, y, room, a.input, from, a.input.len(), base)
-        terminal.set_cursor(mut g, min(e, a.cols - 1), y, true)
+        terminal.set_cursor(mut g, min(x + ui.tokens.str_width_with(a.input[from..a.at], .Unicode), a.cols - 1), y, true)
         if a.note != "" && e + a.note.len() + 3 < a.cols { let _ = terminal.put_str_clipped(mut g, a.cols - a.note.len() - 1, y, a.note.len(), a.note, base) }
         return
     }

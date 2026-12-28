@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Drives the window of the real program: true key, mouse and scroll events of macOS, behind all
+other windows, without taking the keyboard, and with a clipboard of its own.
+
+    python3 -I tests/window.py <program> [folder for pictures]
+"""
+import json, os, shutil, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROGRAM = os.path.abspath(sys.argv[1])
+SHOTS = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else None
+ROOT = tempfile.mkdtemp(prefix="edit-window-")
+HANDS = os.path.join(ROOT, "hands.dylib")
+subprocess.run(["clang", "-fobjc-arc", "-dynamiclib", "-framework", "AppKit", "-framework", "QuartzCore", "-framework", "Metal",
+                os.path.join(HERE, "hands.m"), "-o", HANDS], check=True, stderr=subprocess.DEVNULL)
+
+TESTS = []
+def test(f): TESTS.append(f); return f
+
+class Run:
+    def __init__(self, name): self.dir = os.path.join(ROOT, name); os.mkdir(self.dir); self.name = name
+    def file(self, name, text=None):
+        p = os.path.join(self.dir, name)
+        if text is not None: open(p, "w").write(text)
+        return p
+    def read(self, name): return open(os.path.join(self.dir, name)).read()
+    def go(self, steps, *args, clip=None, inside=None, wait=True, home=None):
+        """Plays the steps in a window and gives what it printed and how it ended."""
+        s = self.file("steps", "wait 400\n" + steps.strip() + "\n")
+        env = {**os.environ, "DYLD_INSERT_LIBRARIES": HANDS, "EDIT_HANDS": s}
+        if clip is not None: env["EDIT_CLIP"] = clip
+        if inside is not None: env["EDIT_HANDS_INSIDE"] = self.file("inside", "wait 400\n" + inside.strip() + "\n")
+        r = subprocess.run([PROGRAM, *(["-w"] if wait else []), *args], env=env, cwd=self.dir, capture_output=True, text=True, timeout=14)
+        return r
+    def shot(self, name): return f"wait 120\nshot {SHOTS}/{self.name}-{name}.png" if SHOTS else "wait 1"
+
+def same(got, want): assert got == want, f"got {got[:300]!r}, wanted {want[:300]!r}"
+SAVE = "key 0 c s\nwait 80\n"
+OUT = SAVE + "key 0 c w\nwait 300"
+
+@test
+def types_saves_and_closes(t):
+    f = t.file("a.txt", "one\n")
+    r = t.go("active\ntitle\ntype Hi, x\nwait 60\ntitle\n" + OUT, f)
+    same(t.read("a.txt"), "Hi, xone\n"); same(str(r.returncode), "0")
+    assert "active 0" in r.stdout, "it took the front"
+    assert "title a.txt\n" in r.stdout and "title a.txt, not saved" in r.stdout, r.stdout
+
+@test
+def close_asks_and_saves(t):
+    f = t.file("a.txt", "one\n")
+    t.go("type A\nkey 0 c w\n" + t.shot("question") + "\nkey 0 - esc\ntype B\nkey 0 c w\nwait 80\ntype s\nwait 300", f)
+    same(t.read("a.txt"), "ABone\n")
+
+@test
+def keys_right_after_a_question_count(t):
+    f = t.file("a.txt", "one\n")
+    t.go("key 0 c l\nkey 0 - esc\ntype A\nkey 0 c w\nkey 0 - esc\ntype B\nkey 0 - f1\nkey 0 - esc\ntype C\nkey 0 c w\ntype s\nwait 300", f)
+    same(t.read("a.txt"), "ABCone\n")
+
+@test
+def close_without_a_save(t):
+    f = t.file("a.txt", "one\n")
+    r = t.go("type A\nclose\nwait 80\ntype y\nwait 300", f)
+    same(t.read("a.txt"), "one\n"); same(str(r.returncode), "0")
+
+@test
+def buttons_of_the_question(t):
+    f = t.file("a.txt", "one\n")
+    # The blue button stands at the right of the sheet in the middle of the window.
+    t.go("type A\nkey 0 c w\nwait 150\n" + t.shot("before") + "\nmove 616 370\nwait 40\ndown 616 370\nup 616 370\nwait 300\nkey 0 - esc\nkey 0 c w\ntype y", f)
+    same(t.read("a.txt"), "Aone\n")
+
+@test
+def mouse_places_picks_and_drags(t):
+    f = t.file("a.txt", "alpha beta gamma\nsecond line here\nthird\n")
+    # Letters are about 8 points wide after a margin of 4; rows are 20 points under a strip of 29.
+    at = lambda col, row: (round(8.05 * (4 + col)), 29 + 20 * row + 10)
+    x, y = at(8, 0); a = at(0, 1); b = at(6, 1); e = at(3, 2)
+    t.go(f"down {x} {y}\nup {x} {y}\ndown {x} {y} 2\nup {x} {y}\ntype B\nwait 60\n"
+         f"down {a[0]} {a[1]}\ndrag {b[0]} {b[1]}\nup {b[0]} {b[1]}\ntype 2nd\nwait 600\n"
+         f"down {e[0]} {e[1]}\nup {e[0]} {e[1]}\ntype X\n" + OUT, f)
+    same(t.read("a.txt"), "alpha B gamma\n2nd line here\nthiXrd\n")
+
+@test
+def shift_click_and_triple_click(t):
+    f = t.file("a.txt", "alpha beta\nsecond\nthird\n")
+    t.go("down 34 39\nup 34 39\ndown 74 39 1 s\nup 74 39\ntype X\nwait 700\ndown 60 59 1\nup 60 59\ndown 60 59 2\nup 60 59\ndown 60 59 3\nup 60 59\nkey 0 - back\n" + OUT, f)
+    same(t.read("a.txt"), "X beta\nthird\n")
+
+@test
+def scrolls_and_clicks_what_is_seen(t):
+    f = t.file("a.txt", "".join(f"line {i}\n" for i in range(1, 1001)))
+    t.go("wheel 0 407\nwait 100\n" + t.shot("scrolled") + "\ndown 60 39\nup 60 39\nkey 0 c left\ntype X\n" + OUT, f)
+    same(t.read("a.txt").split("\n")[20], "Xline 21")
+
+@test
+def rail_drags_to_the_end(t):
+    f = t.file("a.txt", "".join(f"line {i}\n" for i in range(1, 1001)))
+    t.go("down 915 40\ndrag 915 640\nup 915 640\nwait 80\n" + t.shot("end") + "\ndown 60 39\nup 60 39\nkey 0 c left\ntype X\n" + OUT, f)
+    at = [i for i, l in enumerate(t.read("a.txt").split("\n")) if l.startswith("X")]
+    assert at and at[0] > 900, at
+
+@test
+def copies_cuts_and_pastes(t):
+    f = t.file("a.txt", "one\ntwo\n")
+    t.go("key 0 c v\nkey 0 - enter\nkey 0 cs right\nkey 0 c x\nkey 0 c down\nkey 0 c v\nkey 0 c z\nkey 0 cs z\n" + OUT, f, clip="From\r\nelsewhere é")
+    same(t.read("a.txt"), "From\nelsewhere é\n\ntwo\none")
+
+@test
+def finds_and_replaces(t):
+    f = t.file("a.txt", "cat dog cat\ncat\n")
+    t.go("key 0 c f\ntype cat\n" + t.shot("find") + "\nkey 0 - down\nkey 0 - esc\ntype X\nwait 40\n"
+         "key 0 c r\nkey 0 c a\ntype cat\nkey 0 - enter\ntype cow\nkey 0 - left\ntype l\nkey 0 - back\n" + t.shot("replace") + "\nkey 0 - enter\n" + OUT, f)
+    assert "cow" in t.read("a.txt") and "cat" not in t.read("a.txt"), t.read("a.txt")
+
+@test
+def goes_to_a_line(t):
+    f = t.file("a.txt", "".join(f"line {i}\n" for i in range(1, 501)))
+    t.go("key 0 c l\ntype 250\nkey 0 - enter\ntype X\n" + OUT, f)
+    same(t.read("a.txt").split("\n")[249], "Xline 250")
+
+@test
+def opens_at_a_line(t):
+    f = t.file("a.txt", "".join(f"line {i}\n" for i in range(1, 501)))
+    t.go("type X\n" + OUT, f + ":120")
+    same(t.read("a.txt").split("\n")[119], "Xline 120")
+
+@test
+def lays_out_json(t):
+    f = t.file("a.json", '{"b":1,"a":[1,2]}')
+    t.go("key 0 c j\n" + t.shot("json") + "\n" + OUT, f)
+    same(json.dumps(json.loads(t.read("a.json"))), '{"b": 1, "a": [1, 2]}'); assert t.read("a.json").count("\n") > 4
+
+@test
+def shows_a_table_and_edits_a_cell(t):
+    f = t.file("a.csv", "name,city,amount\nAda,London,12\nLin,Pune,7\n" + "".join(f"Person {i},Town {i},{i*37}\n" for i in range(3, 80)))
+    t.go("key 0 - down\nkey 0 - tab\ntype X\n" + t.shot("table") + "\nkey 0 c t\n" + t.shot("text") + "\n" + OUT, f)
+    same(t.read("a.csv").split("\n")[1], "Ada,X,12")
+
+@test
+def saves_under_a_name(t):
+    t.go("type hello\nkey 0 c s\n" + t.shot("name") + "\nkey 0 c a\ntype " + os.path.join(t.dir, "new.txt") + "\nkey 0 - enter\nwait 100\ntitle\nkey 0 c w\nwait 300")
+    same(t.read("new.txt"), "hello")
+
+@test
+def close_of_a_new_text_asks_for_a_name(t):
+    r = t.go("type hello\nkey 0 c w\nwait 60\ntype s\nwait 60\ntype " + os.path.join(t.dir, "n.txt") + "\nkey 0 - enter\nwait 300")
+    same(t.read("n.txt"), "hello"); same(str(r.returncode), "0")
+
+@test
+def keys_sheet_opens_and_closes(t):
+    f = t.file("a.txt", "one\n")
+    t.go("key 0 - f1\n" + t.shot("keys") + "\nkey 0 - esc\ntype X\n" + OUT, f)
+    same(t.read("a.txt"), "Xone\n")
+
+@test
+def accents_and_other_scripts(t):
+    f = t.file("a.txt", "नमस्ते 日本 👍 é\n")
+    t.go("key 0 c right\ntype ñ日x\n" + t.shot("scripts") + "\nkey 0 - back\n" + OUT, f)
+    same(t.read("a.txt"), "नमस्ते 日本 👍 éñ日\n")
+
+@test
+def small_window_and_size_of_letters(t):
+    f = t.file("a.md", "# Title\n\n" + "A long line of plain words that must wrap in a small window. " * 4 + "\n")
+    t.go("size 380 260\n" + t.shot("small") + "\nkey 0 c +\nkey 0 c +\nkey 0 c +\n" + t.shot("larger") + "\nkey 0 c 0\ntype X\n" + OUT, f)
+    assert t.read("a.md").startswith("X# Title")
+
+@test
+def the_command_ends_and_the_window_stays(t):
+    f = t.file("a.txt", "one\n")
+    a = time.time(); t.go("", f, wait=False, inside="type X\n" + OUT); took = time.time() - a
+    until = time.time() + 15
+    while time.time() < until and t.read("a.txt") == "one\n": time.sleep(0.05)
+    same(t.read("a.txt"), "Xone\n"); t.note = f"the command ended after {took*1000:.0f} ms"
+
+@test
+def opens_another_file_in_its_own_window(t):
+    f = t.file("a.txt", "one\n"); b = t.file("b.txt", "two\n")
+    t.go(f"key 0 c o\nkey 0 c a\ntype {b}\nkey 0 - enter\nwait 100\nkey 0 c w\nwait 300", f, inside="type X\n" + OUT)
+    until = time.time() + 15
+    while time.time() < until and t.read("b.txt") == "two\n": time.sleep(0.05)
+    same(t.read("b.txt"), "Xtwo\n"); same(t.read("a.txt"), "one\n")
+
+@test
+def notices_a_change_on_the_disk(t):
+    f = t.file("a.txt", "one\n")
+    p = subprocess.Popen(["/bin/sh", "-c", f"sleep 1.6; printf 'two\\n' > '{f}'"])
+    t.go("wait 2600\ntype X\nkey 0 c s\n" + t.shot("changed") + "\nkey 0 - esc\nkey 0 c w\nwait 60\ntype y\nwait 300", f); p.wait()
+    same(t.read("a.txt"), "two\n")
+
+@test
+def errors_stay_in_the_terminal(t):
+    r = t.go("", t.dir)
+    assert r.returncode != 0 and "edit:" in r.stderr and "window" not in r.stdout, (r.returncode, r.stderr)
+
+def one(f):
+    t = Run(f.__name__); t.note = ""
+    try: f(t); return (f.__name__, None, t.note)
+    except Exception as e: return (f.__name__, f"{type(e).__name__}: {e}", "")
+
+only = os.environ.get("ONLY")
+todo = [f for f in TESTS if not only or only in f.__name__]
+with ThreadPoolExecutor(3) as p: done = list(p.map(one, todo))
+for n, bad, note in done: print("FAIL" if bad else "ok  ", n.replace("_", " "), "-", bad or note)
+shutil.rmtree(ROOT)
+bad = sum(1 for d in done if d[1]); print(f"{len(done) - bad} of {len(done)} pass"); sys.exit(bad > 0)

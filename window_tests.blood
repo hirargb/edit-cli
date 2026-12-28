@@ -1,0 +1,104 @@
+namespace edit
+
+fn part(c: u32) -> f64 { let x = c.to_f64() / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+fn light_of(c: u32) -> f64 { 0.2126 * part((c >> 16) & 255) + 0.7152 * part((c >> 8) & 255) + 0.0722 * part(c & 255) }
+fn contrast(a: u32, b: u32) -> f64 {
+    let x = light_of(a)
+    let y = light_of(b)
+    if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+}
+
+test "every text of the window is easy to read" {
+    assert contrast(0xFFFFFF, 0x000000) > 20.9
+    for light in [false, true] {
+        let c = if light { LIGHT } else { DARK }
+        let inks = if light { LIGHT_INKS } else { DARK_INKS }
+        // The ground of the text, of the row with the cursor, of a selection and of a match.
+        for g in [c[0], c[3], c[6], c[7]] {
+            assert contrast(c[4], g) >= 4.5
+            for k in inks { assert contrast(k, g) >= if g == c[6] || g == c[7] { 3.0 } else { 4.5 } }
+        }
+        for g in [c[0], c[1], c[3], c[11]] { assert contrast(c[4], g) >= 4.5 }
+        assert contrast(c[5], c[0]) >= 4.5 && contrast(c[5], c[1]) >= 4.5 && contrast(c[8], c[1]) >= 4.5
+        assert contrast(c[9], c[0]) >= 3.0
+    }
+    assert contrast(0xFFFFFF, 0x1F5FD6) >= 4.5 && contrast(0xFFFFFF, 0x1A52BB) >= 4.5
+}
+
+test "keys of the window reach the editor as its own" {
+    let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    assert key_of(.Char { ch: 'a' }, none) is .None
+    assert key_of(.Char { ch: 's' }, cmd) == .Some(.Key { code: 's', mods: terminal.MOD_SUPER })
+    assert key_of(.Char { ch: '=' }, cmd) == .Some(.Bigger { by: 1 })
+    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: KEY_LEFT, mods: terminal.MOD_SUPER | terminal.MOD_SHIFT })
+    assert key_of(.Tab, none) == .Some(.Key { code: KEY_TAB, mods: 0 })
+}
+
+fn win(text: str) -> Win {
+    let a = App.new(text.clone(), "", "")
+    a.window = true
+    let w = Win { app: move a }
+    w.fit()
+    w
+}
+
+test "the view scrolls by points and stops at both ends" {
+    let t = ""
+    for i in 0..300 { t.push("line $i\n") }
+    let w = win(t)
+    let _ = w.take(.Wheel { dx: 0.0, dy: 50.0 })
+    assert w.app.top.line == 2 && w.off == 10.0
+    let _ = w.take(.Wheel { dx: 0.0, dy: -9000.0 })
+    assert w.app.top.line == 0 && w.off == 0.0
+    let _ = w.take(.Wheel { dx: 0.0, dy: 900000.0 })
+    assert w.app.top.line == 300 && w.off == 0.0
+    let _ = w.take(.Key { code: KEY_UP, mods: 0 })
+    assert w.app.cur.line == 0 && w.app.top.line == 0
+}
+
+test "a click finds the letter under it, and a drag runs on past the edge" {
+    let t = ""
+    for i in 0..300 { t.push("line $i\n") }
+    let w = win(t)
+    let x = (w.app.gutter() + 3).to_f32() * w.cw
+    let _ = w.take(.Down { x, y: 45.0, clicks: 1, shift: false })
+    assert w.app.cur == Pos { line: 2, col: 3 }
+    let _ = w.take(.Move { x, y: 5000.0 })
+    assert w.pulls()
+    let was = w.app.cur.line
+    let _ = w.take(.Pull)
+    let _ = w.take(.Pull)
+    assert w.app.cur.line > was
+    let _ = w.take(.Up)
+    assert !w.pulls() && w.app.range() is .Some(_)
+}
+
+test "the window asks before it closes on unsaved text" {
+    let w = win("one\n")
+    let _ = w.take(.Text { text: "né" })
+    assert w.app.doc.whole() == "néone\n"
+    assert w.take(.Close) is .None && w.sheet()
+    let _ = w.take(.Key { code: KEY_ESCAPE, mods: 0 })
+    assert !w.sheet()
+    let _ = w.take(.Close)
+    assert w.take(.Text { text: "y" }) is .Quit
+}
+
+test "text that an input method has not finished is shown and not kept" {
+    let w = win("one\n")
+    let _ = w.take(.Compose { text: "に" })
+    assert w.compose == "に" && w.app.doc.whole() == "one\n"
+    let _ = w.take(.Text { text: "日👍" })
+    assert w.compose == "" && w.app.doc.whole() == "日👍one\n"
+}
+
+test "larger letters show fewer rows and the usual size comes back" {
+    let w = win("one\n")
+    let rows = w.app.rows
+    let _ = w.take(.Bigger { by: 1 })
+    let _ = w.take(.Bigger { by: 1 })
+    assert w.app.rows < rows && w.size == SIZE + 2.0
+    let _ = w.take(.Bigger { by: 0 })
+    assert w.app.rows == rows && w.size == SIZE
+}

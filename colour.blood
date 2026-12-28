@@ -151,6 +151,16 @@ pub fn Colours.at(mut c: Colours, d: Doc, line: u64) -> Ink {
     k
 }
 
+/// The same for a draw, which changes nothing. `at` has read as far as this line before.
+pub fn Colours.near(c: Colours, d: Doc, line: u64) -> Ink {
+    let m = min(line / EVERY, c.marks.len() - 1)
+    if c.kind is .Text | .Csv | .Document { return c.marks[0] }
+    let far = line > m * EVERY + 4000
+    let k = c.marks[if far { 0 } else { m }]
+    c.go(d, mut k, if far { line - EVERY } else { m * EVERY }, line)
+    k
+}
+
 fn Colours.go(c: Colours, d: Doc, mut k: Ink, from: u64, to: u64) {
     let none: Vec<syntax.Span> = []
     for i in from..min(to, d.lines) { k.line(c.kind, d.line(i), mut none) }

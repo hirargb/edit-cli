@@ -1,21 +1,25 @@
 # edit
 
-A small, fast text editor for the terminal, written in Blood 0.0.25.
+A small, fast text editor, written in Blood 0.0.25. The command opens a window.
 
     edit notes.md        open a file
     edit +120 main.rs    open it at line 120
     edit main.rs:120     the same
     edit                 start a new text
+    edit -w notes.md     the command ends when the window closes, for git and others
+    edit -t notes.md     stay in the terminal, for example over ssh
 
 It opens code, JSON, text, Markdown, CSV and TSV. From DOC, DOCX, RTF and ODT it shows the words;
 a save makes a new `.txt` file and the document stays as it is. F1 shows the keys.
+Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
 
 ## Build and test
 
     blood test                                  unit, random and regression tests
     blood build -o ~/.local/bin/edit            the program
+    python3 -I tests/window.py ~/.local/bin/edit  the real window: keys, mouse, scrolling, clipboard
     python3 -I tests/real.py ~/.local/bin/edit  the real program in a pseudo-terminal
-    python3 -I tests/speed.py ~/.local/bin/edit start time, key time, memory
+    python3 -I tests/speed.py '~/.local/bin/edit -t' start time, key time, memory
 
 ## Parts
 
@@ -25,7 +29,9 @@ a save makes a new `.txt` file and the document stays as it is. F1 shows the key
 | `layout.blood` | columns, tabs, wide characters, wrapping, tables |
 | `colour.blood` | the kind of a file, colours, Markdown |
 | `app.blood` | what each key and mouse action does; no disk and no terminal |
-| `draw.blood` | the screen |
+| `draw.blood` | the parts of a row, for both, and the screen of the terminal |
+| `window.blood` | the window: its picture, pointer, scrolling, bars and sheets |
+| `tests/hands.m` | plays true events into the window, behind all others and without taking the keyboard |
 | `file.blood` | open, save, documents, clipboard |
 | `main.blood` | arguments and the main loop |
 
@@ -35,3 +41,5 @@ a save makes a new `.txt` file and the document stays as it is. F1 shows the key
 - UTF-16 and files that are not text are refused.
 - A quoted CSV cell with a line break in it shows as two rows.
 - Lines over 20,000 bytes have no colours, and lines over 100,000 bytes do not wrap.
+- Each window is a program of its own, with its own mark in the Dock.
+- The system side of the window keeps 16 letters at most while the program is busy; more are lost.

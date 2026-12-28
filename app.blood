@@ -2,10 +2,10 @@
 /// cursor and the view. What it needs from outside it asks for with an `Act`.
 namespace edit
 
-pub enum Act { None, Quit, Save { path: str, sure: bool }, Copy, Paste, Check }
+pub enum Act { None, Quit, Save { path: str, sure: bool }, Open { path: str }, Copy, Paste, Check }
 
 @derive(Copy, Eq)
-pub enum Mode { Edit, Find, From, To, Line, Name, Help, AskQuit, AskDisk, AskExists }
+pub enum Mode { Edit, Find, From, To, Line, Name, Open, Help, AskQuit, AskDisk, AskExists }
 
 /// What the last change was, so that typing is taken back a word at a time.
 @derive(Copy, Eq)
@@ -32,6 +32,14 @@ pub struct App {
     pub rows: u64 = 24
     pub mode: Mode = Mode.Edit
     pub input: str = ""
+    /// The cursor in the text that the bar asks for.
+    pub at: u64 = 0
+    /// In a window of its own, where Cmd O opens another file and Cmd takes the place of Ctrl.
+    pub window: bool = false
+    /// The window closes as soon as the text is saved.
+    pub leaving: bool = false
+    /// All of the text in the bar is selected.
+    pub all: bool = false
     pub query: str = ""
     pub from: str = ""
     pub note: str = ""
@@ -298,10 +306,11 @@ pub fn App.insert(mut a: App, text: str, last: Last) {
 pub fn App.paste(mut a: App, text: str) {
     let t = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
     if t.contains("\0") { t = t.replace("\0", "") }
-    if a.mode is .Find | .From | .To | .Line | .Name {
+    if a.mode is .Find | .From | .To | .Line | .Name | .Open {
         let n = std.bytes.find_byte(t, 0, t.len(), '\n')
-        a.input.push(t[0..n])
-        a.typed()
+        let at = a.at
+        a.bar_put(if a.all { 0 } else { at }, at, t[0..n])
+        a.all = false
         return
     }
     if !(a.mode is .Edit) || t.len() == 0 { return }
@@ -487,7 +496,7 @@ fn App.format(mut a: App) {
     match json_layout(all, a.indent) {
         .Ok(out) => {
             if all.ends_with("\n") { out.push("\n") }
-            if out == all { a.say("The layout is right already.", false) } else { a.set_all(out); a.say("Laid out. Ctrl Z takes it back.", false) }
+            if out == all { a.say("The layout is right already.", false) } else { a.set_all(out); a.say("Laid out. ${if a.window { "Cmd" } else { "Ctrl" }} Z takes it back.", false) }
         },
         .Err(e) => {
             a.go(place_of(all, e.at), false)
@@ -555,12 +564,14 @@ fn App.replace_all(mut a: App) {
     if n == 0 { a.say("No match", true); return }
     out.push(all[at..all.len()])
     a.set_all(out)
-    a.say("$n replaced. Ctrl Z takes it back.", false)
+    a.say("$n replaced. ${if a.window { "Cmd" } else { "Ctrl" }} Z takes it back.", false)
 }
 
 fn App.open_bar(mut a: App, mode: Mode, text: str) {
     a.mode = mode
     a.input = text.clone()
+    a.at = a.input.len()
+    a.all = false
     a.home = a.cur
     a.note = ""
 }
@@ -651,7 +662,7 @@ fn App.erase(mut a: App, to: Pos) {
 fn App.command(mut a: App, code: u32, mods: u8, shift: bool) -> Act {
     let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
     match c {
-        'o' => a.open_bar(.Name, a.path.clone()),
+        'o' => if a.window && !shift { let p = a.path.clone(); a.open_bar(.Open, match std.bytes.rfind_byte(p, '/') { .Some(i) => p[0..i + 1].clone(), .None => "~/" }) } else { a.open_bar(.Name, a.path.clone()) },
         's' => return if a.path == "" || a.ask_name || shift { a.open_bar(.Name, a.path.clone()); .None } else { .Save { path: a.path.clone(), sure: false } },
         'q' | 'w' => { if a.doc.dirty() { a.mode = .AskQuit; return .None }; return .Quit },
         'z' => if shift { a.turn(false) } else { a.turn(true) },
@@ -661,7 +672,8 @@ fn App.command(mut a: App, code: u32, mods: u8, shift: bool) -> Act {
         'v' => return .Paste,
         'a' => { a.mark = .Some(Pos {}); a.cur = a.doc.end(); a.last = .Other },
         'f' => { let t = a.picked(); a.open_bar(.Find, t); if t != "" { a.query = t; if a.range() is .Some(r) { let (x, _) = r; a.home = x }; a.typed() } },
-        'g' => a.open_bar(.Line, ""),
+        'g' => if a.window && a.query != "" && mods & terminal.MOD_SUPER != 0 { if shift { a.step_back() } else { a.look_on() } } else { a.open_bar(.Line, "") },
+        'l' => a.open_bar(.Line, ""),
         'r' => { let t = a.picked(); a.open_bar(.From, t) },
         'n' => a.look_on(),
         'p' => a.step_back(),
@@ -679,7 +691,7 @@ fn App.command(mut a: App, code: u32, mods: u8, shift: bool) -> Act {
         KEY_RIGHT => a.go(if mods & terminal.MOD_SUPER != 0 { Pos { line: a.cur.line, col: a.doc.len_of(a.cur.line) } } else { a.word(true) }, shift),
         KEY_HOME | KEY_UP => a.go(Pos {}, shift),
         KEY_END | KEY_DOWN => a.go(a.doc.end(), shift),
-        KEY_BACKSPACE | 'h' => a.erase(a.word(false)),
+        KEY_BACKSPACE | 'h' => a.erase(if mods & terminal.MOD_SUPER != 0 { Pos { line: a.cur.line, col: 0 } } else { a.word(false) }),
         KEY_DELETE => a.erase(a.word(true)),
         _ => (),
     }
@@ -712,11 +724,17 @@ fn App.take(mut a: App, cut: bool) {
 
 /// The keys while the bar at the foot asks for a text.
 fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
+    let all = a.all
+    a.all = false
     if mods & CTRL != 0 {
         let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
         match c {
-            'v' => return .Paste,
-            'u' => { a.input = ""; a.typed() },
+            'v' => { a.all = all; return .Paste },
+            'a' => { a.all = a.input != ""; a.at = a.input.len() },
+            'u' => { a.input = ""; a.at = 0; a.typed() },
+            KEY_BACKSPACE => { a.input = a.input[a.at..a.input.len()].clone(); a.at = 0; a.typed() },
+            KEY_LEFT => a.at = 0,
+            KEY_RIGHT => a.at = a.input.len(),
             'n' | 'f' | 'g' => if a.mode is .Find { a.look_on() },
             'p' => if a.mode is .Find { a.step_back() },
             'q' | 'c' => a.close_bar(),
@@ -727,14 +745,26 @@ fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
     }
     match code {
         KEY_ESCAPE => a.close_bar(),
-        KEY_BACKSPACE => { let n = before(a.input, a.input.len()); a.input = a.input[0..n].clone(); a.typed() },
+        KEY_BACKSPACE => { let n = if all { 0 } else { before(a.input, a.at) }; a.bar_put(n, a.at, "") },
+        KEY_DELETE => { if all { a.at = 0 }; let n = if all { a.input.len() } else { after(a.input, a.at) }; a.bar_put(a.at, n, "") },
+        KEY_LEFT => a.at = if all { 0 } else { before(a.input, a.at) },
+        KEY_RIGHT => a.at = after(a.input, a.at),
+        KEY_HOME => a.at = 0,
+        KEY_END => a.at = a.input.len(),
         KEY_DOWN => if a.mode is .Find { a.look_on() },
         KEY_UP => if a.mode is .Find { a.step_back() },
         KEY_ENTER => return a.done(mods & terminal.MOD_SHIFT != 0),
-        _ => if code >= 32 && !(code >= 57344 && code < 63744) && mods & terminal.MOD_ALT == 0 { a.input.push_scalar(code); a.typed() },
+        _ => if code >= 32 && !(code >= 57344 && code < 63744) && mods & terminal.MOD_ALT == 0 { let t = ""; t.push_scalar(code); let n = if all { 0 } else { a.at }; a.bar_put(n, a.at, t) },
     }
     a.follow()
     .None
+}
+
+/// Puts `text` in the place of a part of the text in the bar.
+fn App.bar_put(mut a: App, from: u64, to: u64, text: str) {
+    a.input = "${a.input[0..from]}$text${a.input[to..a.input.len()]}"
+    a.at = from + text.len()
+    a.typed()
 }
 
 fn App.look_on(mut a: App) { let cur = a.cur; a.look(cur, false) }
@@ -764,6 +794,12 @@ fn App.done(mut a: App, shift: bool) -> Act {
             a.mode = .Edit
             return .Save { path: p, sure: false }
         },
+        .Open => {
+            let p = a.input.trim()
+            a.close_bar()
+            if p == "" || p.ends_with("/") { return .None }
+            return .Open { path: p }
+        },
         _ => a.close_bar(),
     }
     .None
@@ -777,8 +813,8 @@ fn App.answer(mut a: App, code: u32) -> Act {
         a.mode = .Edit
         return match mode { .AskQuit => .Quit, .AskExists => .Save { path: a.input.clone(), sure: true }, _ => .Save { path: a.path.clone(), sure: true } }
     }
-    if c == 's' && mode is .AskQuit { a.mode = .Edit; return a.command('s', terminal.MOD_CTRL, false) }
-    if c == 'n' || code == KEY_ESCAPE { a.mode = .Edit }
+    if (c == 's' || code == KEY_ENTER) && mode is .AskQuit { a.mode = .Edit; a.leaving = a.window; return a.command('s', terminal.MOD_CTRL, false) }
+    if c == 'n' || code == KEY_ESCAPE { a.mode = .Edit; a.leaving = false }
     .None
 }
 
@@ -798,20 +834,28 @@ pub fn App.mouse(mut a: App, kind: u8, button: u8, col: u64, row: u64, mods: u8,
         let twice = p == a.click && now < a.click_ns + 400_000_000
         a.click = p
         a.click_ns = now
-        a.go(p, mods & terminal.MOD_SHIFT != 0)
-        if twice {
-            let s = a.doc.line(p.line)
-            let x = p.col
-            let y = p.col
-            while x > 0 && word_byte(s.byte(x - 1)) { x -= 1 }
-            while y < s.len() && word_byte(s.byte(y)) { y += 1 }
-            a.mark = .Some(Pos { line: p.line, col: x })
-            a.cur = Pos { line: p.line, col: y }
-        } else if mods & terminal.MOD_SHIFT == 0 { a.mark = .Some(p) }
+        a.press(p, if twice { 2 } else { 1 }, mods & terminal.MOD_SHIFT != 0)
     } else if kind == terminal.MOUSE_DRAG && !(a.mark is .None) {
         if row <= a.head() { a.scroll(false, 1) } else if row + 2 >= a.rows { a.scroll(true, 1) }
         a.cur = a.place(col, min(row, less(a.rows, 2)))
         a.goal = .None
         a.last = .Other
     }
+}
+
+/// One click sets the cursor, two take the word, three the line.
+pub fn App.press(mut a: App, p: Pos, clicks: u64, shift: bool) {
+    a.go(p, shift)
+    if clicks == 2 {
+        let s = a.doc.line(p.line)
+        let x = p.col
+        let y = p.col
+        while x > 0 && word_byte(s.byte(x - 1)) { x -= 1 }
+        while y < s.len() && word_byte(s.byte(y)) { y += 1 }
+        a.mark = .Some(Pos { line: p.line, col: x })
+        a.cur = Pos { line: p.line, col: y }
+    } else if clicks > 2 {
+        a.mark = .Some(Pos { line: p.line, col: 0 })
+        a.cur = if p.line + 1 < a.doc.lines { Pos { line: p.line + 1, col: 0 } } else { a.doc.end() }
+    } else if !shift { a.mark = .Some(p) }
 }
