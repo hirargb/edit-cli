@@ -1,0 +1,29 @@
+/// What the command was asked to do.
+namespace edit
+
+struct Asked { file: str = "", line: u64 = 0, wait: bool = false, terminal: bool = false, inside: bool = false }
+
+fn number(s: str) -> Option<u64> {
+    if s.len() == 0 || s.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..s.len() { let b = s.byte(i); if b < '0' || b > '9' { return .None }; n = n * 10 + (b - '0').to_u64() }
+    .Some(n)
+}
+
+/// The place after the name is taken as a line only when no file has that whole name.
+fn ask(args: Vec<str>, there: |str| -> bool) -> Option<Asked> {
+    let a = Asked {}
+    for s in args {
+        match s { "-w" | "--wait" => { a.wait = true; continue }, "-t" | "--terminal" => { a.terminal = true; continue }, "--inside" => { a.inside = true; continue }, _ => () }
+        if s.starts_with("+") && number(s[1..s.len()]) is .Some(n) { a.line = n; continue }
+        if a.file != "" { return .None }
+        a.file = s.clone()
+    }
+    if a.file != "" && !there(a.file) {
+        if std.bytes.rfind_byte(a.file, ':') is .Some(p) && p > 0 && number(a.file[p + 1..a.file.len()]) is .Some(n) {
+            a.line = n
+            a.file = a.file[0..p].clone()
+        }
+    }
+    .Some(a)
+}

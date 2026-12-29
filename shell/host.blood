@@ -1,0 +1,79 @@
+/// The editor in a window: its own program, its loop, and the look of the Mac.
+namespace edit
+
+/// Starts this program again as a window that lives on without the terminal.
+fn apart(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    // A bare name is looked up on the PATH again, as the shell did.
+    let .Some(raw) = std.os.argv0_bytes() else { return false }
+    let me = std.text.from_utf8_lossy(raw.view_of())
+    let cmd = std.sys.command(me)
+    cmd.args = ["--inside"]
+    for s in args { cmd.args.push(s.clone()) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let child = try { std.sys.spawn_io(cmd, how)? } catch { _ => return false }
+    match move std.sys.IoChild.detach(move child) { .Ok(_) => true, .Err(std.sys.IoDetachError { child: left, .. }) => { std.sys.IoChild.abort(move left); false } }
+}
+
+/// Whether the Mac shows light windows. It writes the word Dark into its settings for the other look.
+fn light() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    try { let b = std.sys.Fs.read("$home/Library/Preferences/.GlobalPreferences.plist")?; find_in(b.view_of(), 0, b.len(), "Dark", false) is .None } catch { _ => true }
+}
+
+fn window(move a: App, seen: Seen) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost } {
+    a.window = true
+    let w = Win { app: move a, seen, light: light() }
+    w.fit()
+    w.app.follow()
+    w.ready()
+    let r = ui.app.Runner.open<ui.app.Main, Said>()
+    defer r.close()
+    let first = true
+    loop {
+        let more = r.next(
+            mut w,
+            { s, mut sh => {
+                sh.window_with(ui.app.MAIN, s.title(), ui.app.WindowSpec {
+                    kind: .Standard { initial_size: ui.app.Size.new(920.0, 680.0), min: .Some(ui.app.Size.new(360.0, 200.0)), tabbed: true },
+                    theme: if s.light { .Light } else { .Dark },
+                })
+                sh.on_close(.Close)
+                sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
+                if s.focused && s.blinks < BLINKS { sh.every("blink", std.time.millis(530), .Blink) }
+                if s.pulls() { sh.every("pull", std.time.millis(30), .Pull) }
+            } },
+            { _id, s, mut v => s.draw(mut v) },
+            { mut s, move m, mut cmds => {
+                let act = Act.None
+                if m is .Blink { s.blinks += 1 } else { act = s.take(move m); cmds.focus(spot()) }
+                match act {
+                    .None => (),
+                    .Quit => cmds.quit(),
+                    .Copy => if !ui.engine.host_clipboard_write(s.host, s.app.clip) { s.app.say("The clipboard did not take it.", true) },
+                    .Paste => { let t = ui.engine.host_clipboard_read(s.host) ?? s.app.clip.clone(); s.app.paste(t) },
+                    .Save { path, sure } => { save(mut s.app, path, sure, mut s.seen); if s.app.leaving && !s.app.doc.dirty() { cmds.quit() } },
+                    .Check => { s.light = light(); check(mut s.app, mut s.seen) },
+                    .Open { path } => { let p = home(path); if !apart([p]) { s.app.say("It did not open.", true) } },
+                }
+                s.ready()
+            } },
+        )
+        if !more { break }
+        if first {
+            first = false
+            w.host = r.window_handle(ui.app.MAIN)
+            let _ = r.with_window(ui.app.MAIN) { mut sh =>
+                let _ = sh.set_cursor(.Text)
+                w.cw = sh.measure_text("0000000000", w.size, ui.FACE_MONO, "") / 10.0
+            }
+            w.fit()
+            w.app.follow()
+            r.invalidate_all()
+        }
+        let spot_of = w.caret()
+        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ime_cursor(spot_of) }
+    }
+    0
+}
+
+fn home(path: str) -> str needs { std.sys.Env } { if path.starts_with("~/") { "${std.sys.Env.var("HOME") ?? "~"}/${path[2..path.len()]}" } else { path.clone() } }

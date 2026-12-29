@@ -1,0 +1,70 @@
+/// The editor in the terminal: draw, wait for keys, act.
+namespace edit
+
+/// The loop: draw, wait for keys, act. When the terminal goes away with unsaved text, the text
+/// is kept in a file beside the real one, and its path comes back.
+fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup } {
+    let size = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    u.keys.options.streaming_paste = true
+    let b = Brush {}
+    let rev: u64 = 0
+    let paste: Vec<u8> = []
+    let buf: [u8; 65536] = [0; 65536]
+    a.cols = max(1, u.grid.cols)
+    a.rows = max(2, u.grid.rows)
+    a.follow()
+    let fresh = true
+    let _ = h.set_cursor_shape(.Bar)
+    loop {
+        if fresh || u.dirty {
+            rev += 1
+            terminal.clear(mut u.grid)
+            a.draw(mut u.grid, mut b)
+        }
+        fresh = false
+        let n = u.present(rev)
+        if !h.show(mut u, n) { return rescue(a) }
+        // Colours of the part above the view are read while nobody types.
+        let more = a.colours.fill(a.doc, a.top.line)
+        let due = if more { std.perf.now_ns() + 1 } else { 0 }
+        let wait = u.wait_deadline(due)
+        h.sync_input_deadline(u.esc_due)
+        let got = h.read(wait, mut buf)
+        if got < 0 { return rescue(a) }
+        if got == 0 && !more && due != 0 { fresh = true }
+        if due != 0 && !more { fresh = true }
+        u.keys_from_host(h)
+        loop {
+            let ev = u.read_event(buf[0..got.to_u64()])
+            let act = match ev {
+                .None => break,
+                .Key { code, mods, kind, .. } => { if kind == terminal.KEY_RELEASE { continue }; a.key(code, mods) },
+                .Mouse { kind, button, col, row, mods, .. } => { if kind == terminal.MOUSE_MOVE || kind == terminal.MOUSE_RELEASE { continue }; a.mouse(kind, button, col.to_u64(), row.to_u64(), mods, std.perf.now_ns()); Act.None },
+                .Paste { span } => {
+                    let f = u.keys.paste_flags
+                    if f & terminal.PASTE_START != 0 { paste.clear() }
+                    paste.append_copy(u.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()].to_vec())
+                    if f & terminal.PASTE_END == 0 { continue }
+                    a.paste(std.text.from_utf8_lossy(paste))
+                    paste.clear()
+                    Act.None
+                },
+                .Resize { .. } => { a.cols = max(1, u.grid.cols); a.rows = max(2, u.grid.rows); a.top.col = 0; a.follow(); Act.None },
+                .Focus { gained } => if gained { Act.Check } else { Act.None },
+                _ => continue,
+            }
+            fresh = true
+            match act {
+                .None => (),
+                .Quit => return .None,
+                .Copy => if !clip_write(a.clip) { a.say("The clipboard of the Mac did not take it.", true) },
+                .Paste => { let t = clip_read(); a.paste(if t == "" { a.clip.clone() } else { t }) },
+                .Save { path, sure } => save(mut a, path, sure, mut seen),
+                .Check => check(mut a, mut seen),
+                .Open { .. } => (),
+            }
+        }
+    }
+    .None
+}

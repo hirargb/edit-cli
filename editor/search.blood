@@ -1,0 +1,62 @@
+/// Find, next, previous and replace.
+namespace edit
+
+/// More matches than this are not counted.
+const MOST: u64 = 10000
+
+fn App.look(mut a: App, from: Pos, back: bool) {
+    if a.query == "" { return }
+    if a.hits_of != a.query || a.hits_rev != a.doc.rev {
+        a.hits = a.doc.hits(a.query, MOST)
+        a.hits_of = a.query.clone()
+        a.hits_rev = a.doc.rev
+    }
+    let n = a.hits.len()
+    // A list that was cut off says nothing of what follows it.
+    let none: Vec<Hit> = []
+    let known = if n < MOST { a.hits } else { none }
+    let hit: Option<Pos> = if n == 0 { .None } else if back { a.doc.find_back(from, a.query, known) } else { a.doc.find(from, a.query, known) }
+    let round = false
+    if hit is .None && n > 0 {
+        round = true
+        hit = if back { a.doc.find_back(Pos { line: a.doc.lines - 1, col: a.doc.len_of(a.doc.lines - 1) + 1 }, a.query, known) } else { a.doc.find(Pos {}, a.query, known) }
+    }
+    if hit is .Some(p) {
+        a.go(p, false)
+        a.mark = .Some(p)
+        a.cur = Pos { line: p.line, col: p.col + a.query.len() }
+        if n >= MOST { a.say("10,000 matches or more", false) }
+        else { a.say("Match ${a.doc.rank(a.hits, p) + 1} of $n${if round { ", round the end" } else { "" }}", false) }
+    } else { a.mark = .None; if a.mode is .Find { a.cur = a.home }; a.say("No match", true) }
+}
+
+/// The text of the bar has changed.
+fn App.typed(mut a: App) {
+    if a.mode is .Find { a.query = a.input.clone(); a.note = ""; if a.query == "" { a.cur = a.home; a.mark = .None } else { let home = a.home; a.look(home, false) } }
+}
+
+fn App.replace_all(mut a: App) {
+    let q = a.from.clone()
+    let all = a.doc.text(Pos {}, a.doc.end())
+    let any = any_case(q)
+    let out = ""
+    let at: u64 = 0
+    let n: u64 = 0
+    while find_in(all, at, all.len(), q, any) is .Some(p) {
+        out.push(all[at..p])
+        out.push(a.input)
+        at = p + q.len()
+        n += 1
+    }
+    if n == 0 { a.say("No match", true); return }
+    out.push(all[at..all.len()])
+    a.set_all(out)
+    a.say("$n replaced. ${if a.window { "Cmd" } else { "Ctrl" }} Z takes it back.", false)
+}
+
+fn App.look_on(mut a: App) { let cur = a.cur; a.look(cur, false) }
+
+fn App.step_back(mut a: App) {
+    let from = match a.range() { .Some(r) => { let (x, _) = r; x }, .None => a.cur }
+    a.look(from, true)
+}

@@ -1,0 +1,80 @@
+/// The selection, and where each move of the cursor goes.
+namespace edit
+
+pub fn App.range(a: App) -> Option<(Pos, Pos)> {
+    if a.mark is .Some(m) && m != a.cur { if m.before(a.cur) { .Some((m, a.cur)) } else { .Some((a.cur, m)) } } else { .None }
+}
+
+fn App.go(mut a: App, p: Pos, keep: bool) {
+    if keep { if a.mark is .None { a.mark = .Some(a.cur) } } else { a.mark = .None }
+    a.cur = p
+    a.goal = .None
+    a.last = .Other
+}
+
+fn App.vertical(mut a: App, down: bool, n: u64, keep: bool) {
+    let r: Vec<u64> = []
+    a.rows_at(a.cur.line, mut r)
+    let k = row_of(r, a.cur.col)
+    let x = a.goal ?? x_of(a.doc.line(a.cur.line), r[k], a.cur.col, a.table)
+    let line = a.cur.line
+    let left = n
+    while left > 0 {
+        if down {
+            if k + 1 < r.len() { k += 1 }
+            else if line + 1 < a.doc.lines { line += 1; a.rows_at(line, mut r); k = 0 }
+            else { a.go(Pos { line, col: a.doc.len_of(line) }, keep); return }
+        } else {
+            if k > 0 { k -= 1 }
+            else if line > 0 { line -= 1; a.rows_at(line, mut r); k = r.len() - 1 }
+            else { a.go(Pos {}, keep); return }
+        }
+        left -= 1
+    }
+    let s = a.doc.line(line)
+    let end = if k + 1 < r.len() { r[k + 1] } else { s.len() }
+    let c = byte_at(s, r[k], end, x, a.table)
+    if c == end && end < s.len() { c = before(s, end) }
+    a.go(Pos { line, col: c }, keep)
+    a.goal = .Some(x)
+}
+
+fn App.word(a: App, right: bool) -> Pos {
+    let p = a.cur
+    let s = a.doc.line(p.line)
+    if right {
+        if p.col >= s.len() { return if p.line + 1 < a.doc.lines { Pos { line: p.line + 1, col: 0 } } else { p } }
+        let i = p.col
+        while i < s.len() && !word_byte(s.byte(i)) { i += 1 }
+        while i < s.len() && word_byte(s.byte(i)) { i += 1 }
+        return Pos { line: p.line, col: i }
+    }
+    if p.col == 0 { return if p.line > 0 { Pos { line: p.line - 1, col: a.doc.len_of(p.line - 1) } } else { p } }
+    let i = p.col
+    while i > 0 && !word_byte(s.byte(i - 1)) { i -= 1 }
+    while i > 0 && word_byte(s.byte(i - 1)) { i -= 1 }
+    Pos { line: p.line, col: i }
+}
+
+fn App.next(a: App) -> Pos {
+    let n = a.doc.len_of(a.cur.line)
+    if a.cur.col < n { Pos { line: a.cur.line, col: after(a.doc.line(a.cur.line), a.cur.col) } }
+    else if a.cur.line + 1 < a.doc.lines { Pos { line: a.cur.line + 1, col: 0 } } else { a.cur }
+}
+
+fn App.prev(a: App) -> Pos {
+    if a.cur.col > 0 { Pos { line: a.cur.line, col: before(a.doc.line(a.cur.line), a.cur.col) } }
+    else if a.cur.line > 0 { Pos { line: a.cur.line - 1, col: a.doc.len_of(a.cur.line - 1) } } else { a.cur }
+}
+
+/// Home goes to the first letter of the line, and from there to its start.
+fn App.home_of(a: App) -> Pos {
+    let n = lead(a.doc.line(a.cur.line))
+    Pos { line: a.cur.line, col: if a.cur.col == n { 0 } else { n } }
+}
+
+/// What is selected, when it is in one line.
+fn App.picked(a: App) -> str {
+    if a.range() is .Some(r) { let (x, y) = r; if x.line == y.line { return a.doc.text(x, y) } }
+    ""
+}

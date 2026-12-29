@@ -1,0 +1,100 @@
+/// The bar that asks for a text, and the questions that one key answers.
+namespace edit
+
+fn App.open_bar(mut a: App, mode: Mode, text: str) {
+    a.mode = mode
+    a.input = text.clone()
+    a.at = a.input.len()
+    a.all = false
+    a.home = a.cur
+    a.note = ""
+}
+
+/// The keys while the bar at the foot asks for a text.
+fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
+    let all = a.all
+    a.all = false
+    if mods & CTRL != 0 {
+        let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+        match c {
+            'v' => { a.all = all; return .Paste },
+            'a' => { a.all = a.input != ""; a.at = a.input.len() },
+            'u' => { a.input = ""; a.at = 0; a.typed() },
+            KEY_BACKSPACE => { a.input = a.input[a.at..a.input.len()].clone(); a.at = 0; a.typed() },
+            KEY_LEFT => a.at = 0,
+            KEY_RIGHT => a.at = a.input.len(),
+            'n' | 'f' | 'g' => if a.mode is .Find { a.look_on() },
+            'p' => if a.mode is .Find { a.step_back() },
+            'q' | 'c' => a.close_bar(),
+            _ => (),
+        }
+        a.follow()
+        return .None
+    }
+    match code {
+        KEY_ESCAPE => a.close_bar(),
+        KEY_BACKSPACE => { let n = if all { 0 } else { before(a.input, a.at) }; a.bar_put(n, a.at, "") },
+        KEY_DELETE => { if all { a.at = 0 }; let n = if all { a.input.len() } else { after(a.input, a.at) }; a.bar_put(a.at, n, "") },
+        KEY_LEFT => a.at = if all { 0 } else { before(a.input, a.at) },
+        KEY_RIGHT => a.at = after(a.input, a.at),
+        KEY_HOME => a.at = 0,
+        KEY_END => a.at = a.input.len(),
+        KEY_DOWN => if a.mode is .Find { a.look_on() },
+        KEY_UP => if a.mode is .Find { a.step_back() },
+        KEY_ENTER => return a.done(mods & terminal.MOD_SHIFT != 0),
+        _ => if code >= 32 && !(code >= 57344 && code < 63744) && mods & terminal.MOD_ALT == 0 { let t = ""; t.push_scalar(code); let n = if all { 0 } else { a.at }; a.bar_put(n, a.at, t) },
+    }
+    a.follow()
+    .None
+}
+
+/// Puts `text` in the place of a part of the text in the bar.
+fn App.bar_put(mut a: App, from: u64, to: u64, text: str) {
+    a.input = "${a.input[0..from]}$text${a.input[to..a.input.len()]}"
+    a.at = from + text.len()
+    a.typed()
+}
+
+fn App.close_bar(mut a: App) { a.mode = .Edit; a.note = "" }
+
+fn App.done(mut a: App, shift: bool) -> Act {
+    match a.mode {
+        .Find => { if shift { a.step_back() } else { a.look_on() }; a.follow() },
+        .From => { if a.input == "" { a.close_bar() } else { a.from = a.input.clone(); a.open_bar(.To, "") } },
+        .To => { a.mode = .Edit; a.replace_all(); a.follow() },
+        .Line => {
+            let n: u64 = 0
+            for i in 0..min(a.input.len(), 12) { let b = a.input.byte(i); if b >= '0' && b <= '9' { n = n * 10 + (b - '0').to_u64() } }
+            a.close_bar()
+            if n > 0 { a.go(Pos { line: min(n, a.doc.lines) - 1, col: 0 }, false) }
+            a.follow()
+        },
+        .Name => {
+            let p = a.input.trim()
+            if p == "" { a.close_bar(); return .None }
+            a.mode = .Edit
+            return .Save { path: p, sure: false }
+        },
+        .Open => {
+            let p = a.input.trim()
+            a.close_bar()
+            if p == "" || p.ends_with("/") { return .None }
+            return .Open { path: p }
+        },
+        _ => a.close_bar(),
+    }
+    .None
+}
+
+/// A question that one key answers.
+fn App.answer(mut a: App, code: u32) -> Act {
+    let mode = a.mode
+    let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+    if c == 'y' {
+        a.mode = .Edit
+        return match mode { .AskQuit => .Quit, .AskExists => .Save { path: a.input.clone(), sure: true }, _ => .Save { path: a.path.clone(), sure: true } }
+    }
+    if (c == 's' || code == KEY_ENTER) && mode is .AskQuit { a.mode = .Edit; a.leaving = a.window; return a.command('s', terminal.MOD_CTRL, false) }
+    if c == 'n' || code == KEY_ESCAPE { a.mode = .Edit; a.leaving = false }
+    .None
+}

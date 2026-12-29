@@ -1,0 +1,98 @@
+/// The picture of the text: rows, selection, matches, cursor and rail.
+namespace edit
+
+fn mono(size: f32) -> ui.Font { ui.Font { face: ui.FACE_MONO, explicit_face: true, size_pt: size } }
+
+fn write(mut v: ui.View<Said>, text: str, x: f32, y: f32, wide: f32, high: f32, size: f32, color: ui.Color) {
+    let _ = v.paint_text(text, ui.PaintText { at: ui.Rect.new(x, y, wide, high), color, font: mono(size) })
+}
+
+fn fill(mut v: ui.View<Said>, x: f32, y: f32, wide: f32, high: f32, color: ui.Color, radius: f32) {
+    if wide > 0.0 && high > 0.0 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, wide, high), fill: color, radius }) }
+}
+
+/// The rows of the text. Grounds are drawn before letters by the library itself.
+fn Win.text(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let a = w.app
+    let b = Brush { alone: true }
+    let gut = a.gutter()
+    let high = w.room()
+    let k = Ink { lex: syntax.start("") }
+    if a.table.cut == 0 { k = a.colours.near(a.doc, a.top.line) }
+    let line = if a.table.cut != 0 { max(a.top.line, 1) } else { a.top.line }
+    let y = a.head().to_f32() * w.lh - w.off
+    let skip = a.top.col
+    while y < high && line < a.doc.lines {
+        if a.table.cut == 0 { k.line(a.kind, a.doc.line(line), mut b.spans) } else { b.spans.clear() }
+        a.rows_at(line, mut b.rows)
+        let n = b.rows.len()
+        for r in min(skip, n - 1)..n {
+            if y >= high { break }
+            w.row(mut v, mut b, c, line, r, n, y, gut)
+            y += w.lh
+        }
+        skip = 0
+        line += 1
+    }
+    if a.table.cut != 0 {
+        // The names of the columns stay in view, over what goes by under them.
+        b.spans.clear()
+        a.rows_at(0, mut b.rows)
+        w.row(mut v, mut b, c, 0, 0, 1, 0.0, gut)
+        fill(mut v, 0.0, w.lh - 1.0, w.w, 1.0, c.line, 0.0)
+    }
+    // The rail at the side shows where the view is.
+    if a.doc.lines > a.high() {
+        let n = a.doc.lines.to_f32()
+        let size = high * a.high().to_f32() / n
+        if size < 28.0 { size = 28.0 }
+        let at = (high - size) * a.top.line.to_f32() / (if n > 1.0 { n - 1.0 } else { 1.0 })
+        fill(mut v, w.w - 9.0, at + 2.0, 6.0, size - 4.0, c.thumb, 3.0)
+    }
+}
+
+fn Win.row(w: Win, mut v: ui.View<Said>, mut b: Brush, c: Skin, line: u64, r: u64, n: u64, y: f32, gut: u64) {
+    let a = w.app
+    let s = a.doc.line(line)
+    let here = line == a.cur.line
+    let x0 = gut.to_f32() * w.cw
+    let end = w.w - RAIL
+    if here && a.range() is .None { fill(mut v, 0.0, y, w.w, w.lh, c.row, 0.0) }
+    if gut > 0 && r == 0 {
+        let t = "${line + 1}"
+        write(mut v, t, (less(gut, t.len() + 2)).to_f32() * w.cw, y, w.cw * t.len().to_f32() + 2.0, w.lh, w.size, if here { c.text } else { c.quiet })
+    }
+    a.parts(mut b, line, r, n)
+    let left = if n > 1 { 0 } else { a.left }
+    let (from, to) = a.row_span(b, line, r, n)
+    for i in 0..b.parts.len() {
+        let p = b.parts[i]
+        if p.x + p.w <= left { continue }
+        let x = x0 + (p.x.to_f32() - left.to_f32()) * w.cw
+        if x >= end { break }
+        let wide = p.w.to_f32() * w.cw
+        if p.look.picked { fill(mut v, x, y, wide, w.lh, c.pick, 0.0) } else if p.look.hit { fill(mut v, x, y + 1.0, wide, w.lh - 2.0, c.hit, 3.0) }
+        match p.kind {
+            .Text => if x >= x0 { write(mut v, s[p.at..p.end], x, y, wide + 2.0, w.lh, w.size, if p.look.tone == 7 { c.bad } else { c.inks[p.look.tone.to_u64()] }) },
+            .Control => write(mut v, control(s.byte(p.at)), x, y, w.cw + 2.0, w.lh, w.size, c.bad),
+            .Bar => fill(mut v, x + w.cw / 2.0, y, 1.0, w.lh, c.line, 0.0),
+            _ => (),
+        }
+    }
+    let (_, sb) = a.marked(line, s.len())
+    if sb > s.len() && to == s.len() {
+        let x = x_of(s, from, s.len(), a.table)
+        if x >= left { fill(mut v, x0 + (x - left).to_f32() * w.cw, y, w.cw, w.lh, c.pick, 0.0) }
+    }
+    if here && a.cur.col >= from && (a.cur.col < to || to == s.len()) {
+        let x = x_of(s, from, a.cur.col, a.table)
+        if x < left { return }
+        let at = x0 + (x - left).to_f32() * w.cw
+        if w.compose != "" && a.mode is .Edit {
+            let wide = ui.tokens.str_width_with(w.compose, .Unicode).to_f32() * w.cw
+            fill(mut v, at, y, wide, w.lh, c.pick, 0.0)
+            fill(mut v, at, y + w.lh - 2.0, wide, 1.0, c.mark, 0.0)
+            write(mut v, w.compose, at, y, wide + 4.0, w.lh, w.size, c.text)
+        } else if a.mode is .Edit && w.focused && w.blinks % 2 == 0 { fill(mut v, at - 1.0, y + 1.0, 2.0, w.lh - 2.0, c.mark, 1.0) }
+    }
+}

@@ -1,0 +1,48 @@
+/// Moves and new rows in a table.
+namespace edit
+
+/// Goes to the next or the last cell of a table and selects what is in it.
+fn App.cell(mut a: App, back: bool) {
+    let line = a.cur.line
+    let (_, from, to) = field_at(a.doc.line(line), a.table.cut, a.cur.col)
+    if back {
+        if from > 0 { a.select(line, from - 1) } else if line > 0 { a.select(line - 1, a.doc.len_of(line - 1)) }
+    } else if to < a.doc.len_of(line) { a.select(line, to + 1) }
+    else if line + 1 < a.doc.lines { a.select(line + 1, 0) }
+}
+
+fn App.select(mut a: App, line: u64, col: u64) {
+    let (_, from, to) = field_at(a.doc.line(line), a.table.cut, col)
+    a.go(Pos { line, col: from }, false)
+    a.mark = .Some(Pos { line, col: from })
+    a.cur = Pos { line, col: to }
+}
+
+/// Return in a table goes to the cell below, and at the end of the last row makes a new one.
+fn App.below(mut a: App) {
+    let line = a.cur.line
+    let (f, _, _) = field_at(a.doc.line(line), a.table.cut, a.cur.col)
+    if line + 1 >= a.doc.lines || (line + 2 == a.doc.lines && a.doc.len_of(line + 1) == 0) {
+        let n = a.commas(line)
+        let one: [u8; 1] = [a.table.cut]
+        let sign = std.text.from_utf8_lossy(one)
+        let end = Pos { line, col: a.doc.len_of(line) }
+        a.put(end, end, "\n${sign.repeat(n)}", .Other)
+        a.cur = Pos { line: line + 1, col: 0 }
+        return
+    }
+    let s = a.doc.line(line + 1)
+    let at: u64 = 0
+    for _ in 0..f {
+        let (_, _, to) = field_at(s, a.table.cut, at)
+        if to >= s.len() { break }
+        at = to + 1
+    }
+    a.select(line + 1, at)
+}
+
+fn App.commas(a: App, line: u64) -> u64 {
+    let s = a.doc.line(line)
+    let (n, _, _) = field_at(s, a.table.cut, s.len())
+    n
+}

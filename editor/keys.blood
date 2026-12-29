@@ -1,0 +1,96 @@
+/// What each key does.
+namespace edit
+
+// The numbers that `terminal` gives these keys; `app_tests` holds them against it.
+pub const KEY_LEFT: u32 = 57350
+pub const KEY_RIGHT: u32 = 57351
+pub const KEY_UP: u32 = 57352
+pub const KEY_DOWN: u32 = 57353
+pub const KEY_HOME: u32 = 57356
+pub const KEY_END: u32 = 57357
+pub const KEY_PAGE_UP: u32 = 57354
+pub const KEY_PAGE_DOWN: u32 = 57355
+pub const KEY_ENTER: u32 = 13
+pub const KEY_TAB: u32 = 9
+pub const KEY_BACKSPACE: u32 = 127
+pub const KEY_DELETE: u32 = 57349
+pub const KEY_ESCAPE: u32 = 27
+pub const KEY_F1: u32 = 57364
+pub const CTRL: u8 = terminal.MOD_CTRL | terminal.MOD_SUPER
+
+pub fn App.key(mut a: App, code: u32, mods: u8) -> Act {
+    if a.mode is .Help { a.mode = .Edit; return .None }
+    if a.mode is .AskQuit | .AskDisk | .AskExists { return a.answer(code) }
+    if !(a.mode is .Edit) { return a.bar(code, mods) }
+    a.note = ""
+    let shift = mods & terminal.MOD_SHIFT != 0
+    let alt = mods & terminal.MOD_ALT != 0
+    let act = if mods & CTRL != 0 { a.command(code, mods, shift) } else { a.plain(code, shift, alt); Act.None }
+    if a.mode is .Edit { a.follow() }
+    act
+}
+
+fn App.plain(mut a: App, code: u32, shift: bool, alt: bool) {
+    match code {
+        KEY_LEFT => if alt { a.go(a.word(false), shift) } else if a.range() is .Some(r) && !shift { let (x, _) = r; a.go(x, false) } else { a.go(a.prev(), shift) },
+        KEY_RIGHT => if alt { a.go(a.word(true), shift) } else if a.range() is .Some(r) && !shift { let (_, y) = r; a.go(y, false) } else { a.go(a.next(), shift) },
+        KEY_UP => if alt { a.carry(false) } else { a.vertical(false, 1, shift) },
+        KEY_DOWN => if alt { a.carry(true) } else { a.vertical(true, 1, shift) },
+        KEY_PAGE_UP => a.vertical(false, max(1, a.high() - 1), shift),
+        KEY_PAGE_DOWN => a.vertical(true, max(1, a.high() - 1), shift),
+        KEY_HOME => a.go(a.home_of(), shift),
+        KEY_END => a.go(Pos { line: a.cur.line, col: a.doc.len_of(a.cur.line) }, shift),
+        KEY_ENTER => if a.table.cut != 0 { a.below() } else { a.enter() },
+        KEY_TAB => a.tab(shift),
+        KEY_BACKSPACE => a.erase(if alt { a.word(false) } else { a.back_to() }),
+        KEY_DELETE => a.erase(if alt { a.word(true) } else { a.next() }),
+        KEY_ESCAPE => { a.mark = .None; a.query = "" },
+        KEY_F1 => { a.mode = .Help },
+        _ => {
+            if alt && (code == 'b' || code == 'f') { a.go(a.word(code == 'f'), shift); return }
+            if alt || code < 32 || (code >= 57344 && code < 63744) { return }
+            let t = ""
+            t.push_scalar(code)
+            a.insert(t, if code == ' ' { .Space } else { .Type })
+        },
+    }
+}
+
+fn App.command(mut a: App, code: u32, mods: u8, shift: bool) -> Act {
+    let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+    match c {
+        'o' => if a.window && !shift { let p = a.path.clone(); a.open_bar(.Open, match std.bytes.rfind_byte(p, '/') { .Some(i) => p[0..i + 1].clone(), .None => "~/" }) } else { a.open_bar(.Name, a.path.clone()) },
+        's' => return if a.path == "" || a.ask_name || shift { a.open_bar(.Name, a.path.clone()); .None } else { .Save { path: a.path.clone(), sure: false } },
+        'q' | 'w' => { if a.doc.dirty() { a.mode = .AskQuit; return .None }; return .Quit },
+        'z' => if shift { a.turn(false) } else { a.turn(true) },
+        'y' => a.turn(false),
+        'c' => { a.take(false); return .Copy },
+        'x' => { a.take(true); return .Copy },
+        'v' => return .Paste,
+        'a' => { a.mark = .Some(Pos {}); a.cur = a.doc.end(); a.last = .Other },
+        'f' => { let t = a.picked(); a.open_bar(.Find, t); if t != "" { a.query = t; if a.range() is .Some(r) { let (x, _) = r; a.home = x }; a.typed() } },
+        'g' => if a.window && a.query != "" && mods & terminal.MOD_SUPER != 0 { if shift { a.step_back() } else { a.look_on() } } else { a.open_bar(.Line, "") },
+        'l' => a.open_bar(.Line, ""),
+        'r' => { let t = a.picked(); a.open_bar(.From, t) },
+        'n' => a.look_on(),
+        'p' => a.step_back(),
+        't' => {
+            if !(a.kind is .Csv) { a.say("Only CSV and TSV files show as a table.", true) }
+            else if a.table.cut != 0 { a.table = Table {}; a.top = Pos { line: a.top.line, col: 0 } }
+            else { a.table.cut = sniff(a.doc.line(0)); a.measure(); a.left = 0 }
+        },
+        'e' => { a.wrap = !a.wrap; a.top.col = 0; a.say(if a.wrap { "Long lines wrap." } else { "Long lines run on." }, false) },
+        'j' => a.format(),
+        'd' => { let (x, y) = a.lines_of(); let t = a.doc.text(Pos { line: x, col: 0 }, Pos { line: y, col: a.doc.len_of(y) }); let col = a.cur.col; let end = Pos { line: y, col: a.doc.len_of(y) }; a.put(end, end, "\n$t", .Other); a.cur.col = min(col, a.doc.len_of(a.cur.line)) },
+        'k' => a.drop_lines(),
+        '/' | '_' | '7' => a.toggle_comment(),
+        KEY_LEFT => a.go(if mods & terminal.MOD_SUPER != 0 { a.home_of() } else { a.word(false) }, shift),
+        KEY_RIGHT => a.go(if mods & terminal.MOD_SUPER != 0 { Pos { line: a.cur.line, col: a.doc.len_of(a.cur.line) } } else { a.word(true) }, shift),
+        KEY_HOME | KEY_UP => a.go(Pos {}, shift),
+        KEY_END | KEY_DOWN => a.go(a.doc.end(), shift),
+        KEY_BACKSPACE | 'h' => a.erase(if mods & terminal.MOD_SUPER != 0 { Pos { line: a.cur.line, col: 0 } } else { a.word(false) }),
+        KEY_DELETE => a.erase(a.word(true)),
+        _ => (),
+    }
+    .None
+}
