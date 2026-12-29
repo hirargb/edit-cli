@@ -12,7 +12,7 @@ pub fn main() -> u8 {
 fn run(args: Vec<str>) -> u8 needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
 } {
-    let .Some(asked) = edit.ask(args, { p => edit.seen_of(p).there }) else { return 2 }
+    let asked = try { edit.ask(args, { p => edit.seen_of(p).there })? } catch { edit.Refused { .. } => return 2 }
     let seen = edit.Seen {}
     let a = try { edit.opened(asked, mut seen)? } catch { edit.Refused { why } => {
         if asked.wait { edit.wrong("${asked.file} did not open: $why."); return 1 }
@@ -116,7 +116,7 @@ fn Win.act(mut w: Win, act: edit.Act) -> bool needs {
             return w.app.leaving && !w.app.doc.dirty()
         },
         .Check => { w.light = light(); edit.check(mut w.app, mut w.seen) },
-        .Open { path } => if !edit.apart([edit.home(path)]) { w.app.say("It did not open.", true) },
+        .Open { path } => if !edit.apart(["--", edit.home(path)]) { w.app.say("It did not open.", true) },
     }
     false
 }

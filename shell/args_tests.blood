@@ -1,0 +1,31 @@
+namespace edit
+
+/// What the words of a command ask for, in short.
+fn asks(words: Vec<str>) -> str {
+    let a = try { ask(words, { p => p == "a:7" })? } catch { Refused { why } => return "no: $why" }
+    let t = "${a.file}+${a.line}"
+    if a.wait { t.push(" wait") }
+    if a.terminal { t.push(" terminal") }
+    if a.help { t.push(" help") }
+    if a.version { t.push(" version") }
+    t
+}
+
+test "the command takes a file, a line and its options in any order" {
+    assert asks([]) == "+0"
+    assert asks(["a.txt"]) == "a.txt+0"
+    assert asks(["-t", "+12", "a.txt", "--wait"]) == "a.txt+12 wait terminal"
+    assert asks(["a.txt:12"]) == "a.txt+12"
+    // A file with that whole name wins over a line.
+    assert asks(["a:7"]) == "a:7+0"
+    assert asks(["a.txt", "-h"]) == "a.txt+0 help" && asks(["--help"]) == "+0 help"
+    assert asks(["-v"]) == "+0 version" && asks(["--version"]) == "+0 version"
+}
+
+test "a wrong option is told, and never becomes the name of a file" {
+    assert asks(["-x"]) == "no: there is no option -x"
+    assert asks(["--hlep", "a.txt"]) == "no: there is no option --hlep"
+    assert asks(["a.txt", "b.txt"]) == "no: it opens one file at a time"
+    assert asks(["--", "-x"]) == "-x+0" && asks(["-t", "--", "--help"]) == "--help+0 terminal"
+    assert asks(["--", "a", "b"]) == "no: it opens one file at a time"
+}

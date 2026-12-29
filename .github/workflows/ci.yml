@@ -53,6 +53,9 @@ jobs:
       - name: Standard and code tests
         run: tools/check.sh
 
+      - name: Release command tests
+        run: python3 -I tests/release.py
+
       - name: Build
         id: build
         run: tools/build.sh
@@ -65,23 +68,19 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tests/window.py out/edit
 
-      # The files that the tests ran on are the files that a release gets, with the licences of what is in it.
+      # The files that the tests ran on are the files that a release gets. Each run packs them, so a
+      # fault in the pack shows before a release and not in it.
       - name: Pack
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        run: |
-          name="edit-${GITHUB_REF_NAME#v}-macos-arm64"
-          mkdir -p "pack/$name" && cp out/edit out/edit-window README.md "pack/$name/"
-          from=$(dirname "$(readlink "$HOME/.blood/bin/blood")")
-          cp "$from/LICENSE" "pack/$name/BLOOD-LICENSE"
-          cp "$from/THIRD-PARTY-NOTICES.md" "$from/UNICODE-LICENSE.txt" "pack/$name/"
-          cd pack && tar -czf "$name.tar.gz" "$name" && rm -r "$name"
-          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+        run: tools/pack.sh
+
+      - name: Install with Homebrew
+        run: tools/brew.sh --try
 
       - name: Hand over
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
-          path: pack/
+          path: out/pack/
           if-no-files-found: error
           retention-days: 5

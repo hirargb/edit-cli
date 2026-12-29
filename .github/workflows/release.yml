@@ -1,9 +1,12 @@
-# A tag such as v0.3.0 on main tests the program, then puts that same file into a GitHub Release.
+# A tag such as v0.4.0 on main tests the program, then puts that same file into a GitHub Release.
+# Started by hand it is a rehearsal: it does all of that and publishes nothing.
+# `tools/release.sh` sets the tag, and `tools/release.sh --rehearse` starts a rehearsal.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ concurrency:
 jobs:
   tag:
     name: Tag
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -24,9 +28,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: The tag is on main and names the version of the program
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
-          grep -qF "version: \"${GITHUB_REF_NAME#v}\"" package.blood || { echo "::error::package.blood has another version"; exit 1; }
+          for file in package.blood window/package.blood; do
+            grep -qF "version: \"${GITHUB_REF_NAME#v}\"" "$file" || { echo "::error::$file has another version"; exit 1; }
+          done
           grep -qF "edit ${GITHUB_REF_NAME#v}" shell/main.blood || { echo "::error::edit --version tells another version"; exit 1; }
 
   test:
@@ -47,10 +54,25 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
+      - name: Checksum
+        run: sha256sum --check ./*.sha256
       - name: Release
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          sha256sum --check ./*.sha256
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "edit ${GITHUB_REF_NAME#v}" --generate-notes ./*.tar.gz ./*.sha256
+          name="edit-${GITHUB_REF_NAME#v}-macos-arm64"
+          cat > notes.md <<NOTES
+          For Macs with Apple silicon, macOS 15 or later. Both programs must lie in one folder.
+
+          \`\`\`sh
+          curl -fLO https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME/$name.tar.gz
+          curl -fLO https://github.com/$GH_REPO/releases/download/$GITHUB_REF_NAME/$name.tar.gz.sha256
+          shasum -a 256 --check $name.tar.gz.sha256 && tar -xzf $name.tar.gz
+          mkdir -p ~/.local/bin && cp $name/edit $name/edit-window ~/.local/bin/
+          \`\`\`
+
+          No Apple developer has signed the programs. macOS warns about them after a download with a browser, and not after these commands.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "edit ${GITHUB_REF_NAME#v}" --notes-file notes.md --generate-notes ./*.tar.gz ./*.sha256
