@@ -12,6 +12,13 @@ fn App.put(mut a: App, from: Pos, to: Pos, text: str, last: Last) {
     a.last = last
 }
 
+/// A letter that was typed.
+fn App.letter(mut a: App, code: u32) {
+    let t = ""
+    t.push_scalar(code)
+    a.insert(t, if code == ' ' { .Space } else { .Type })
+}
+
 /// Puts text in the place of the selection, or at the cursor.
 pub fn App.insert(mut a: App, text: str, last: Last) {
     let (x, y) = a.range() ?? (a.cur, a.cur)
@@ -43,7 +50,8 @@ fn App.enter(mut a: App) {
     if a.kind is .Code | .Json && a.cur.col > 0 {
         let c = s.byte(a.cur.col - 1)
         if c == '{' || c == '[' || c == '(' || c == ':' {
-            let shut = a.cur.col < s.len() && (s.byte(a.cur.col) == '}' || s.byte(a.cur.col) == ']' || s.byte(a.cur.col) == ')')
+            let next: u8 = if a.cur.col < s.len() { s.byte(a.cur.col) } else { 0 }
+            let shut = next == '}' || next == ']' || next == ')'
             let deep = "$t${a.step(0)}"
             if shut && a.range() is .None {
                 a.insert("$deep$t", .Other)
@@ -88,7 +96,9 @@ fn App.erase(mut a: App, to: Pos) {
 
 fn App.turn(mut a: App, back: bool) {
     let to = if back { a.doc.undo_one() } else { a.doc.redo_one() }
-    if to is .Some(p) { a.colours.cut(a.doc.low); a.go(p, false) } else { a.say(if back { "Nothing to take back" } else { "Nothing to do again" }, false) }
+    let .Some(p) = to else { a.say(if back { "Nothing to take back" } else { "Nothing to do again" }, false); return }
+    a.colours.cut(a.doc.low)
+    a.go(p, false)
 }
 
 /// Copies the selection, or the whole line when nothing is selected.

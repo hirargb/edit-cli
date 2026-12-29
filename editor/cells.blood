@@ -46,3 +46,11 @@ fn App.commas(a: App, line: u64) -> u64 {
     let (n, _, _) = field_at(s, a.table.cut, s.len())
     n
 }
+
+fn App.toggle_table(mut a: App) {
+    if !(a.kind is .Csv) { a.say("Only CSV and TSV files show as a table.", true); return }
+    if a.table.cut != 0 { a.table = Table {}; a.top.col = 0; return }
+    a.table.cut = sniff(a.doc.line(0))
+    a.measure()
+    a.left = 0
+}

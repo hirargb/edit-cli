@@ -2,7 +2,10 @@
 namespace edit
 
 fn App.lines_of(a: App) -> (u64, u64) {
-    if a.range() is .Some(r) { let (x, y) = r; (x.line, if y.col == 0 && y.line > x.line { y.line - 1 } else { y.line }) } else { (a.cur.line, a.cur.line) }
+    let .Some(r) = a.range() else { return (a.cur.line, a.cur.line) }
+    let (x, y) = r
+    // A selection that ends before the first letter of a line does not hold that line.
+    (x.line, if y.col == 0 && y.line > x.line { y.line - 1 } else { y.line })
 }
 
 /// Changes whole lines at once and keeps them selected.
@@ -91,6 +94,16 @@ fn App.carry(mut a: App, down: bool) {
 }
 
 fn moved(p: Pos, down: bool) -> Pos { Pos { line: if down { p.line + 1 } else { p.line - 1 }, col: p.col } }
+
+/// The lines of the selection once more, below themselves.
+fn App.double(mut a: App) {
+    let (x, y) = a.lines_of()
+    let end = a.end_of(y)
+    let t = a.doc.text(Pos { line: x, col: 0 }, end)
+    let col = a.cur.col
+    a.put(end, end, "\n$t", .Other)
+    a.cur.col = min(col, a.doc.len_of(a.cur.line))
+}
 
 fn App.drop_lines(mut a: App) {
     let (x, y) = a.lines_of()

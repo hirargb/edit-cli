@@ -56,6 +56,12 @@ fn App.down_from(a: App, p: Pos, n: u64) -> Pos {
     }
 }
 
+/// How many lines the person is told of: an empty one after the last line end does not count.
+pub fn App.lines_told(a: App) -> u64 {
+    let n = a.doc.lines
+    if n > 1 && a.doc.len_of(n - 1) == 0 { n - 1 } else { n }
+}
+
 /// Moves the view so that the cursor is in it.
 pub fn App.follow(mut a: App) {
     if a.table.cut != 0 {
@@ -106,4 +112,10 @@ pub fn App.place(a: App, col: u64, row: u64) -> Pos {
     let x = less(col, a.gutter()) + a.left
     let c = byte_at(s, r[k2], end, x, a.table)
     Pos { line, col: if c == end && end < s.len() { before(s, end) } else { c } }
+}
+
+fn App.toggle_wrap(mut a: App) {
+    a.wrap = !a.wrap
+    a.top.col = 0
+    a.say(if a.wrap { "Long lines wrap." } else { "Long lines run on." }, false)
 }

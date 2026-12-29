@@ -1,6 +1,9 @@
 namespace edit
 
-fn part(c: u32) -> f64 { let x = c.to_f64() / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+fn part(c: u32) -> f64 {
+    let x = c.to_f64() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+}
 fn light_of(c: u32) -> f64 { 0.2126 * part((c >> 16) & 255) + 0.7152 * part((c >> 8) & 255) + 0.0722 * part(c & 255) }
 fn contrast(a: u32, b: u32) -> f64 {
     let x = light_of(a)
@@ -31,7 +34,8 @@ test "keys of the window reach the editor as its own" {
     assert key_of(.Char { ch: 'a' }, none) is .None
     assert key_of(.Char { ch: 's' }, cmd) == .Some(.Key { code: 's', mods: terminal.MOD_SUPER })
     assert key_of(.Char { ch: '=' }, cmd) == .Some(.Bigger { by: 1 })
-    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: KEY_LEFT, mods: terminal.MOD_SUPER | terminal.MOD_SHIFT })
+    let both = terminal.MOD_SUPER | terminal.MOD_SHIFT
+    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: KEY_LEFT, mods: both })
     assert key_of(.Tab, none) == .Some(.Key { code: KEY_TAB, mods: 0 })
 }
 

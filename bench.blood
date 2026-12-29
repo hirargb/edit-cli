@@ -4,13 +4,16 @@ namespace edit
 
 fn code_lines(n: u64) -> str {
     let t = ""
-    for i in 0..n { t.push("fn work_$i(a: u64, b: str) -> u64 { let x = a * $i; say(\"line $i\", b); x } // note $i\n") }
+    for i in 0..n {
+        t.push("fn work_$i(a: u64, b: str) -> u64 { let x = a * $i; say(\"line $i\", b); x } // note $i\n")
+    }
     t
 }
 
 fn plain_lines(n: u64) -> str {
     let t = ""
-    for i in 0..n { t.push("line $i of a text that goes on for a while, so that a narrow window has to wrap it into more than one row of words and letters\n") }
+    let more = "so that a narrow window has to wrap it into more than one row of words and letters"
+    for i in 0..n { t.push("line $i of a text that goes on for a while, $more\n") }
     t
 }
 
@@ -56,11 +59,21 @@ fn keys(mut b: std.perf.Bencher, mut w: Win) -> u64 {
 }
 
 /// A letter and its removal, up to the draw.
-pub fn bench_key_code(mut b: std.perf.Bencher) -> u64 { let w = window_on(code_lines(20000), "a.rs", 3500); keys(mut b, mut w) }
-pub fn bench_key_text(mut b: std.perf.Bencher) -> u64 { let w = window_on(plain_lines(20000), "a.txt", 3500); keys(mut b, mut w) }
+pub fn bench_key_code(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on(code_lines(20000), "a.rs", 3500)
+    keys(mut b, mut w)
+}
+
+pub fn bench_key_text(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on(plain_lines(20000), "a.txt", 3500)
+    keys(mut b, mut w)
+}
 
 /// A letter in a line of 60,000 bytes that wraps.
-pub fn bench_key_long_line(mut b: std.perf.Bencher) -> u64 { let w = window_on("a word and ".repeat(5500), "a.txt", 0); keys(mut b, mut w) }
+pub fn bench_key_long_line(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on("a word and ".repeat(5500), "a.txt", 0)
+    keys(mut b, mut w)
+}
 
 /// A turn of the wheel down and up again.
 pub fn bench_scroll_code(mut b: std.perf.Bencher) -> u64 {

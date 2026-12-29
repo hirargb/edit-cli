@@ -1,9 +1,17 @@
 /// Keys and moves of the Mac as the editor knows them.
 namespace edit
 
+fn mods_of(m: ui.Mods) -> u8 {
+    let mods: u8 = 0
+    if m.cmd { mods |= terminal.MOD_SUPER }
+    if m.ctrl { mods |= terminal.MOD_CTRL }
+    if m.shift { mods |= terminal.MOD_SHIFT }
+    if m.opt { mods |= terminal.MOD_ALT }
+    mods
+}
+
 /// A key of the window as the editor knows it. Letters without Cmd or Ctrl come as text instead.
 pub fn key_of(k: ui.KeyIn, m: ui.Mods) -> Option<Said> {
-    let mods: u8 = (if m.cmd { terminal.MOD_SUPER } else { 0 }) | (if m.ctrl { terminal.MOD_CTRL } else { 0 }) | (if m.shift { terminal.MOD_SHIFT } else { 0 }) | (if m.opt { terminal.MOD_ALT } else { 0 })
     let code: u32 = match k {
         .Tab => KEY_TAB, .Enter => KEY_ENTER, .Escape => KEY_ESCAPE, .Backspace => KEY_BACKSPACE, .Space => ' ',
         .Delete => KEY_DELETE, .Home => KEY_HOME, .End => KEY_END, .PageUp => KEY_PAGE_UP, .PageDown => KEY_PAGE_DOWN,
@@ -18,14 +26,17 @@ pub fn key_of(k: ui.KeyIn, m: ui.Mods) -> Option<Said> {
         },
         _ => return .None,
     }
-    .Some(.Key { code, mods })
+    .Some(.Key { code, mods: mods_of(m) })
 }
 
 /// `held` says that a button is down. Only then a move of the pointer matters, and only then it costs a frame.
 fn hear(move e: ui.InputEvent, held: bool) -> ui.Reply<Said> {
     let m = e.mods
     match e.kind {
-        .Down { button, clicks } => if button is .Left { .Send(.Down { x: e.x, y: e.y, clicks, shift: m.shift }) } else { .Pass },
+        .Down { button, clicks } => {
+            if !(button is .Left) { return .Pass }
+            .Send(.Down { x: e.x, y: e.y, clicks, shift: m.shift })
+        },
         .Move => if held { .Send(.Move { x: e.x, y: e.y }) } else { .Pass },
         .Up { .. } | .Cancel => .Send(.Up),
         .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy }),

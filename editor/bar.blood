@@ -15,8 +15,7 @@ fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
     let all = a.all
     a.all = false
     if mods & CTRL != 0 {
-        let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
-        match c {
+        match small(code) {
             'v' => { a.all = all; return .Paste },
             'a' => { a.all = a.input != ""; a.at = a.input.len() },
             'u' => { a.input = ""; a.at = 0; a.typed() },
@@ -33,8 +32,8 @@ fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
     }
     match code {
         KEY_ESCAPE => a.close_bar(),
-        KEY_BACKSPACE => { let n = if all { 0 } else { before(a.input, a.at) }; a.bar_put(n, a.at, "") },
-        KEY_DELETE => { if all { a.at = 0 }; let n = if all { a.input.len() } else { after(a.input, a.at) }; a.bar_put(a.at, n, "") },
+        KEY_BACKSPACE => a.bar_put(if all { 0 } else { before(a.input, a.at) }, a.at, ""),
+        KEY_DELETE => if all { a.bar_put(0, a.input.len(), "") } else { a.bar_put(a.at, after(a.input, a.at), "") },
         KEY_LEFT => a.at = if all { 0 } else { before(a.input, a.at) },
         KEY_RIGHT => a.at = after(a.input, a.at),
         KEY_HOME => a.at = 0,
@@ -42,9 +41,26 @@ fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
         KEY_DOWN => if a.mode is .Find { a.look_on() },
         KEY_UP => if a.mode is .Find { a.step_back() },
         KEY_ENTER => return a.done(mods & terminal.MOD_SHIFT != 0),
-        _ => if code >= 32 && !(code >= 57344 && code < 63744) && mods & terminal.MOD_ALT == 0 { let t = ""; t.push_scalar(code); let n = if all { 0 } else { a.at }; a.bar_put(n, a.at, t) },
+        _ => if is_letter(code) && mods & terminal.MOD_ALT == 0 {
+            let t = ""
+            t.push_scalar(code)
+            a.bar_put(if all { 0 } else { a.at }, a.at, t)
+        },
     }
     a.follow()
+    .None
+}
+
+/// Asks for a file to open, from the folder of this one.
+fn App.ask_open(mut a: App) {
+    let p = a.path.clone()
+    a.open_bar(.Open, match std.bytes.rfind_byte(p, '/') { .Some(i) => p[0..i + 1].clone(), .None => "~/" })
+}
+
+/// Saves, or asks for a name first when there is none or another one is wanted.
+fn App.ask_save(mut a: App, rename: bool) -> Act {
+    if a.path != "" && !a.ask_name && !rename { return .Save { path: a.path.clone(), sure: false } }
+    a.open_bar(.Name, a.path.clone())
     .None
 }
 
@@ -64,7 +80,10 @@ fn App.done(mut a: App, shift: bool) -> Act {
         .To => { a.mode = .Edit; a.replace_all(); a.follow() },
         .Line => {
             let n: u64 = 0
-            for i in 0..min(a.input.len(), 12) { let b = a.input.byte(i); if b >= '0' && b <= '9' { n = n * 10 + (b - '0').to_u64() } }
+            for i in 0..min(a.input.len(), 12) {
+                let b = a.input.byte(i)
+                if b >= '0' && b <= '9' { n = n * 10 + (b - '0').to_u64() }
+            }
             a.close_bar()
             if n > 0 { a.go(Pos { line: min(n, a.doc.lines) - 1, col: 0 }, false) }
             a.follow()
@@ -89,12 +108,20 @@ fn App.done(mut a: App, shift: bool) -> Act {
 /// A question that one key answers.
 fn App.answer(mut a: App, code: u32) -> Act {
     let mode = a.mode
-    let c = if code >= 'A' && code <= 'Z' { code + 32 } else { code }
+    let c = small(code)
     if c == 'y' {
         a.mode = .Edit
-        return match mode { .AskQuit => .Quit, .AskExists => .Save { path: a.input.clone(), sure: true }, _ => .Save { path: a.path.clone(), sure: true } }
+        return match mode {
+            .AskQuit => .Quit,
+            .AskExists => .Save { path: a.input.clone(), sure: true },
+            _ => .Save { path: a.path.clone(), sure: true },
+        }
     }
-    if (c == 's' || code == KEY_ENTER) && mode is .AskQuit { a.mode = .Edit; a.leaving = a.window; return a.command('s', terminal.MOD_CTRL, false) }
+    if (c == 's' || code == KEY_ENTER) && mode is .AskQuit {
+        a.mode = .Edit
+        a.leaving = a.window
+        return a.ask_save(false)
+    }
     if c == 'n' || code == KEY_ESCAPE { a.mode = .Edit; a.leaving = false }
     .None
 }

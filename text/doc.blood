@@ -16,23 +16,9 @@ pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line
 pub struct Chunk { pub piece: u64, pub from: u64, pub to: u64, pub n: u64, pub first: u64 }
 
 const CHUNK_LINES: u64 = 1024
+
 /// The start of every 16th line of a piece is kept, so that a line is found without reading what is before it.
 const STEP: u64 = 16
-
-/// A match of a search: its chunk, and its byte in the piece of that chunk.
-@derive(Copy, Eq)
-pub struct Hit { pub chunk: u64, pub at: u64 }
-
-/// One change: `removed` stood at line `at`, where `put` lines stand now.
-pub struct Change {
-    pub at: u64
-    pub removed: Vec<Chunk>
-    pub put: u64
-    pub was: Pos
-    pub now: Pos
-    /// Changes of one group are undone together.
-    pub group: u64
-}
 
 pub struct Doc {
     pub pieces: Vec<str> = []
@@ -57,7 +43,9 @@ pub struct Doc {
 }
 
 pub fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
 pub fn max(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
 pub fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
 
 /// Splits a piece into chunks of lines, and gives the start of every 16th line.
@@ -100,7 +88,7 @@ fn all_crlf(s: str) -> bool {
 pub fn Doc.new(move text: str) -> Doc {
     let d = Doc {}
     let s = move text
-    if s.len() >= 3 && s.byte(0) == 0xEF && s.byte(1) == 0xBB && s.byte(2) == 0xBF { d.bom = true; s = s[3..s.len()].clone() }
+    if s.starts_with("\u{FEFF}") { d.bom = true; s = s[3..s.len()].clone() }
     if all_crlf(s) { d.crlf = true; s = s.replace("\r\n", "\n") }
     let (chunks, marks) = index(s, 0)
     d.chunks = move chunks
@@ -147,46 +135,10 @@ pub fn Doc.line(d: Doc, i: u64) -> view str {
 }
 
 pub fn Doc.len_of(d: Doc, i: u64) -> u64 { d.line(i).len() }
+
 pub fn Doc.end(d: Doc) -> Pos { Pos { line: d.lines - 1, col: d.len_of(d.lines - 1) } }
+
 pub fn Doc.dirty(d: Doc) -> bool { d.rev != d.saved }
-
-/// Makes a chunk begin at `line` and gives its place in the list.
-fn Doc.cut(mut d: Doc, line: u64) -> u64 {
-    if line >= d.lines { return d.chunks.len() }
-    let k = d.chunk_of(line)
-    let part = line - d.starts[k]
-    if part == 0 { return k }
-    let c = d.chunks[k]
-    let (a, _) = d.span_in(c, part)
-    d.chunks[k] = Chunk { piece: c.piece, from: c.from, to: a - 1, n: part, first: c.first }
-    let _ = try d.chunks.insert_copy(k + 1, Chunk { piece: c.piece, from: a, to: c.to, n: c.n - part, first: c.first + part })
-    d.recount(k)
-    k + 1
-}
-
-/// Puts `put` in the place of `del` lines at line `at`, and gives back what stood there.
-fn Doc.splice(mut d: Doc, at: u64, del: u64, put: Vec<Chunk>) -> Vec<Chunk> {
-    let a = d.cut(at)
-    let b = d.cut(at + del)
-    let out: Vec<Chunk> = []
-    for i in a..b { out.push(d.chunks[i]) }
-    let had = b - a
-    let same = min(had, put.len())
-    for i in 0..same { d.chunks[a + i] = put[i] }
-    if put.len() > had && put.len() - had == 1 {
-        let _ = try d.chunks.insert_copy(a + same, put[same])
-    } else if had > put.len() && had - put.len() == 1 {
-        let _ = try d.chunks.remove_copy(a + same)
-    } else if put.len() != had {
-        let all: Vec<Chunk> = Vec.with_capacity(d.chunks.len() + put.len())
-        for i in 0..a { all.push(d.chunks[i]) }
-        for c in put { all.push(c) }
-        for i in b..d.chunks.len() { all.push(d.chunks[i]) }
-        d.chunks = move all
-    }
-    d.recount(min(a, d.chunks.len()))
-    out
-}
 
 /// The text between two places.
 pub fn Doc.text(d: Doc, a: Pos, b: Pos) -> str {
@@ -223,208 +175,4 @@ pub fn Doc.whole(d: Doc) -> str {
     d.push_lines(mut out, 0, d.lines - 1)
     out.push(d.line(d.lines - 1))
     if d.crlf { out.replace("\n", "\r\n") } else { out }
-}
-
-/// Replaces the text from `a` to `b` and gives the place after the new text. `glue` joins the
-/// change to the one before it when both are plain typing in one line.
-pub fn Doc.replace(mut d: Doc, a: Pos, b: Pos, text: str, was: Pos, glue: bool) -> Pos {
-    let all = ""
-    let last = d.line(b.line)
-    all.reserve(a.col + text.len() + last.len() - b.col)
-    all.push(d.line(a.line)[0..a.col])
-    all.push(text)
-    let end = all.len()
-    all.push(d.line(b.line)[b.col..d.len_of(b.line)])
-    d.redo.clear()
-    // Typing in one line writes over its own last piece, so a very long line is not kept once for each key.
-    let again = false
-    if glue && a.line == b.line && d.undo.len() > 0 && !text.contains("\n") {
-        let u = d.undo.len() - 1
-        let c = d.chunks[d.chunk_of(a.line)]
-        again = d.undo[u].group == d.group && d.undo[u].at == a.line && d.undo[u].put == 1 && c.n == 1 && c.piece > 0 && c.piece + 1 == d.pieces.len()
-    }
-    let piece = if again { d.pieces.len() - 1 } else { d.pieces.len() }
-    let (put, marks) = index(all, piece)
-    if again { d.pieces[piece] = move all; d.marks[piece] = move marks } else { d.pieces.push(move all); d.marks.push(move marks) }
-    let n: u64 = 0
-    for c in put { n += c.n }
-    let line = a.line + n - 1
-    let col = if n == 1 { end } else {
-        let t: [u8] = text
-        text.len() - 1 - (std.bytes.rfind_byte(t, '\n') ?? 0)
-    }
-    let now = Pos { line, col }
-    if again {
-        let k = d.chunk_of(a.line)
-        d.chunks[k] = put[0]
-        let u = d.undo.len() - 1
-        d.undo[u].now = now
-    } else {
-        let removed = d.splice(a.line, b.line - a.line + 1, put)
-        d.undo.push(Change { at: a.line, removed, put: n, was, now, group: d.group })
-    }
-    d.rev += 1
-    now
-}
-
-/// Takes the last group back and gives where the cursor was.
-pub fn Doc.undo_one(mut d: Doc) -> Option<Pos> { d.turn(true) }
-pub fn Doc.redo_one(mut d: Doc) -> Option<Pos> { d.turn(false) }
-
-fn Doc.turn(mut d: Doc, back: bool) -> Option<Pos> {
-    let to: Option<Pos> = .None
-    let group: u64 = 0
-    d.low = d.lines
-    loop {
-        let from = if back { d.undo.len() } else { d.redo.len() }
-        if from == 0 { break }
-        let g = if back { d.undo[from - 1].group } else { d.redo[from - 1].group }
-        if to is .Some(_) && g != group { break }
-        group = g
-        let popped = if back { try d.undo.pop() } else { try d.redo.pop() }
-        let c = match move popped { .Ok(v) => v, .Err(_) => break }
-        let n: u64 = 0
-        for x in c.removed { n += x.n }
-        d.low = min(d.low, c.at)
-        let removed = d.splice(c.at, c.put, c.removed)
-        to = .Some(if back { c.was } else { c.now })
-        let other = Change { at: c.at, removed, put: n, was: c.was, now: c.now, group: c.group }
-        if back { d.redo.push(move other) } else { d.undo.push(move other) }
-        d.rev += 1
-    }
-    d.group += 1
-    to
-}
-
-// ---- Search
-
-pub fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
-
-/// The first match of `q` in `b[from..to]`. `any` takes no notice of case, and then `q` is in small letters.
-pub fn find_in(b: [u8], from: u64, to: u64, q: [u8], any: bool) -> Option<u64> {
-    let n = q.len()
-    if n == 0 || to < n { return .None }
-    let last = to - n + 1
-    let c = q[0]
-    let up = if any && c >= 'a' && c <= 'z' { c - 32 } else { c }
-    let at = from
-    while at < last {
-        at = if up == c { std.bytes.find_byte(b, at, last, c) } else { std.bytes.find_byte2(b, at, last, c, up) }
-        if at >= last { return .None }
-        let k: u64 = 1
-        while k < n && (b[at + k] == q[k] || (any && lower(b[at + k]) == q[k])) { k += 1 }
-        if k == n { return .Some(at) }
-        at += 1
-    }
-    .None
-}
-
-/// Whether a search takes no notice of case: only when it has no capital letter.
-pub fn any_case(q: str) -> bool {
-    for i in 0..q.len() { if q.byte(i) >= 'A' && q.byte(i) <= 'Z' { return false } }
-    true
-}
-
-/// The next match at or after `from`, to the end of the text. With all matches in `known`, the
-/// chunks that have none are passed over. An empty `known` says nothing of them.
-pub fn Doc.find(d: Doc, from: Pos, q: str, known: Vec<Hit>) -> Option<Pos> {
-    let any = any_case(q)
-    let k = d.chunk_of(from.line)
-    let i = k
-    while i < d.chunks.len() {
-        let here = i
-        i += 1
-        if known.len() > 0 {
-            let j = chunk_rank(known, i)
-            i = if j < known.len() { known[j].chunk } else { d.chunks.len() }
-        }
-        let c = d.chunks[here]
-        let b: [u8] = d.pieces[c.piece]
-        let line = d.starts[here]
-        let at = c.from
-        let head = c.from
-        if here == k { let (a, _) = d.span_in(c, from.line - line); head = a; at = a + from.col; line = from.line }
-        if at <= c.to && find_in(b, at, c.to, q, any) is .Some(hit) {
-            loop {
-                let p = std.bytes.find_byte(b, head, c.to, '\n')
-                if p >= hit { break }
-                head = p + 1
-                line += 1
-            }
-            return .Some(Pos { line, col: hit - head })
-        }
-    }
-    .None
-}
-
-/// The last match that starts before `from`. `known` is as in `find`.
-pub fn Doc.find_back(d: Doc, from: Pos, q: str, known: Vec<Hit>) -> Option<Pos> {
-    let any = any_case(q)
-    let i = d.chunk_of(from.line) + 1
-    while i > 0 {
-        i -= 1
-        let c = d.chunks[i]
-        let b: [u8] = d.pieces[c.piece]
-        let stop = c.to
-        if from.line < d.starts[i] + c.n { let (a, _) = d.span_in(c, from.line - d.starts[i]); stop = a + from.col }
-        let hit: Option<u64> = .None
-        let at = c.from
-        while find_in(b, at, c.to, q, any) is .Some(p) {
-            if p >= stop { break }
-            hit = .Some(p)
-            at = p + 1
-        }
-        if hit is .Some(p) {
-            let line = d.starts[i]
-            let head = c.from
-            loop {
-                let e = std.bytes.find_byte(b, head, c.to, '\n')
-                if e >= p { break }
-                head = e + 1
-                line += 1
-            }
-            return .Some(Pos { line, col: p - head })
-        }
-        if known.len() > 0 { let j = chunk_rank(known, i); i = if j > 0 { known[j - 1].chunk + 1 } else { 0 } }
-    }
-    .None
-}
-
-/// How many of the matches lie in chunks before chunk `k`.
-fn chunk_rank(hits: Vec<Hit>, k: u64) -> u64 {
-    let lo: u64 = 0
-    let hi = hits.len()
-    while lo < hi { let m = (lo + hi) / 2; if hits[m].chunk < k { lo = m + 1 } else { hi = m } }
-    lo
-}
-
-/// The matches of `q` from the start of the text, at most `most` of them.
-pub fn Doc.hits(d: Doc, q: str, most: u64) -> Vec<Hit> {
-    let any = any_case(q)
-    let out: Vec<Hit> = []
-    for i in 0..d.chunks.len() {
-        let c = d.chunks[i]
-        let b: [u8] = d.pieces[c.piece]
-        let p = c.from
-        while find_in(b, p, c.to, q, any) is .Some(hit) {
-            out.push(Hit { chunk: i, at: hit })
-            if out.len() >= most { return out }
-            p = hit + q.len()
-        }
-    }
-    out
-}
-
-/// How many of the matches start before `at`.
-pub fn Doc.rank(d: Doc, hits: Vec<Hit>, at: Pos) -> u64 {
-    let k = d.chunk_of(at.line)
-    let (a, _) = d.span_in(d.chunks[k], at.line - d.starts[k])
-    let stop = a + at.col
-    let lo: u64 = 0
-    let hi = hits.len()
-    while lo < hi {
-        let m = (lo + hi) / 2
-        if hits[m].chunk < k || (hits[m].chunk == k && hits[m].at < stop) { lo = m + 1 } else { hi = m }
-    }
-    lo
 }

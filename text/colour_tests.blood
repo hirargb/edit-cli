@@ -24,13 +24,16 @@ test "names give the kind of a file" {
 
 test "markdown, with code in its fence" {
     let t = tones(.Markdown, "markdown", ["# Title", "- a `b` **c** [d](e)", "```json", "1", "```", "1"])
-    assert t.contains("# Title:Tone.Keyword") && t.contains("`b`:Tone.StringLit") && t.contains("**c**:Tone.Constant") && t.contains("[d]:Tone.Function")
+    assert t.contains("# Title:Tone.Keyword") && t.contains("`b`:Tone.StringLit")
+    assert t.contains("**c**:Tone.Constant") && t.contains("[d]:Tone.Function")
     assert t.contains("1:Tone.Number / ```:Tone.Comment / / ")
 }
 
 test "the state is the same however a line is reached" {
     let text = ""
-    for i in 0..1200 { text.push(if i == 100 { "/* open\n" } else if i == 900 { "close */ let x = 1\n" } else { "let a = 1 // $i\n" }) }
+    for i in 0..1200 {
+        text.push(match i { 100 => "/* open\n", 900 => "close */ let x = 1\n", _ => "let a = 1 // $i\n" })
+    }
     let d = Doc.new(move text)
     let c = Colours.new(.Code, "rs")
     let far = c.at(d, 700)
@@ -42,7 +45,9 @@ test "the state is the same however a line is reached" {
 
 test "what is kept from the last draw never changes a colour" (seed: u64) {
     let text = ""
-    for i in 0..9000 { text.push(if i % 97 == 50 { "/* open\n" } else if i % 97 == 70 { "close */ let x = 1\n" } else { "let a = 1 // $i\n" }) }
+    for i in 0..9000 {
+        text.push(match i % 97 { 50 => "/* open\n", 70 => "close */ let x = 1\n", _ => "let a = 1 // $i\n" })
+    }
     let d = Doc.new(move text)
     let c = Colours.new(.Code, "rs")
     let r = seed * 7919 + 13
@@ -53,7 +58,8 @@ test "what is kept from the last draw never changes a colour" (seed: u64) {
         line = if r % 4 == 0 { (r / 7) % 3900 } else { less(line + (r / 7) % 60, 30) }
         if (r / 11) % 3 == 0 {
             let at = less(line, (r / 13) % 40)
-            let _ = d.replace(Pos { line: at, col: 0 }, Pos { line: at, col: d.len_of(at) }, if (r / 17) % 2 == 0 { "/* a" } else { "b */" }, Pos {}, false)
+            let text = if (r / 17) % 2 == 0 { "/* a" } else { "b */" }
+            let _ = d.replace(Pos { line: at, col: 0 }, Pos { line: at, col: d.len_of(at) }, text, Pos {}, false)
             c.cut(at)
         }
         let got = c.at(d, line)

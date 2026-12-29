@@ -61,7 +61,8 @@ pub struct App {
 pub fn App.new(move text: str, path: str, name: str) -> App {
     let (kind, lang) = kind_of(name_of(name))
     let d = Doc.new(move text)
-    let a = App { doc: move d, colours: Colours.new(kind, lang), kind, path: path.clone(), comment: comment_of(name, kind).clone() }
+    let comment = comment_of(name, kind).clone()
+    let a = App { doc: move d, colours: Colours.new(kind, lang), kind, path: path.clone(), comment }
     a.wrap = kind is .Text | .Markdown | .Document
     if kind is .Csv {
         a.table.cut = if name.ends_with(".tsv") || name.ends_with(".tab") { '\t' } else { sniff(a.doc.line(0)) }
@@ -88,7 +89,10 @@ fn App.measure(mut a: App) {
 
 /// Takes the indent that the file has already.
 fn App.learn_indent(mut a: App, lang: str) {
-    a.indent = match lang { "json" | "js" | "ts" | "tsx" | "jsx" | "html" | "css" | "yaml" | "yml" | "markdown" | "rb" => 2, _ => 4 }
+    a.indent = match lang {
+        "json" | "js" | "ts" | "tsx" | "jsx" | "html" | "css" | "yaml" | "yml" | "markdown" | "rb" => 2
+        _ => 4
+    }
     if lang == "go" || std.text.ascii_lower_str(a.path).ends_with("makefile") { a.tabs = true }
     for i in 0..min(a.doc.lines, 2000) {
         let s = a.doc.line(i)

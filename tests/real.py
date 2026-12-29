@@ -10,9 +10,21 @@ E=os.path.abspath(sys.argv[1]); D=tempfile.mkdtemp(prefix='edit-test-'); os.chdi
 D=os.getcwd()
 good=bad=0
 def ok(name,cond,more=''):
+    """Counts a check. One that is given as a function may become true a little later, on a busy Mac."""
     global good,bad
+    if callable(cond): cond=wait_for(cond)
+    if callable(more): more=more()
     good+=bool(cond); bad+=not cond
     print(('pass  ' if cond else 'FAIL  ')+name+('' if cond else f'\n      {more}'))
+def wait_for(cond,most=5):
+    until=time.time()+most
+    while time.time()<until:
+        try:
+            if cond(): return True
+        except FileNotFoundError: pass  # not saved yet
+        try: t.read(0.05)
+        except OSError: time.sleep(0.05)  # the test has closed this terminal
+    return False
 def write(n,b): open(n,'wb').write(b if isinstance(b,bytes) else b.encode())
 def read(n): return open(n,'rb').read()
 def C(c): return bytes([ord(c.upper())-64])
@@ -21,27 +33,27 @@ def go(*a,cols=80,rows=24,env=None):
     t=Term([E,'-t',*a],cols,rows,env,D); t.read(0.25); return t
 
 t=go('new.txt'); t.send('hello\rworld').send(C('s'),0.2)
-ok('a new file is typed and saved',os.path.exists('new.txt') and read('new.txt')==b'hello\nworld','\n'+t.show())
-ok('a new file gets the usual rights',stat.S_IMODE(os.stat('new.txt').st_mode)==0o644,oct(os.stat('new.txt').st_mode))
+ok('a new file is typed and saved',lambda: os.path.exists('new.txt') and read('new.txt')==b'hello\nworld',lambda: '\n'+t.show())
+ok('a new file gets the usual rights',lambda: stat.S_IMODE(os.stat('new.txt').st_mode)==0o644,lambda: oct(os.stat('new.txt').st_mode))
 t.send(C('q')); ok('it leaves with 0',t.end()==0)
 
 write('run.sh','#!/bin/sh\r\necho 1\r\n'); os.chmod('run.sh',0o755); os.symlink('run.sh','link.sh')
 t=go('link.sh'); t.send('x').send(C('s'),0.2).send(C('q')); t.end()
-ok('a save keeps CRLF, rights and the link',read('run.sh')==b'x#!/bin/sh\r\necho 1\r\n' and stat.S_IMODE(os.stat('run.sh').st_mode)==0o755 and os.path.islink('link.sh'),read('run.sh'))
-ok('no file is left beside it',sorted(os.listdir('.'))==['link.sh','new.txt','run.sh'],os.listdir('.'))
+ok('a save keeps CRLF, rights and the link',lambda: read('run.sh')==b'x#!/bin/sh\r\necho 1\r\n' and stat.S_IMODE(os.stat('run.sh').st_mode)==0o755 and os.path.islink('link.sh'),lambda: read('run.sh'))
+ok('no file is left beside it',lambda: sorted(os.listdir('.'))==['link.sh','new.txt','run.sh'],lambda: os.listdir('.'))
 
 write('a.txt','one\n'); t=go('a.txt'); t.send('x'); time.sleep(0.02); write('a.txt','other text\n'); t.send(C('s'),0.2)
-ok('it asks before it saves over a change of others',read('a.txt')==b'other text\n' and 'changed on the disk' in t.show(),t.show())
-t.send('n').send(C('s'),0.2).send('y',0.2); ok('Y saves over it',read('a.txt')==b'xone\n',read('a.txt'))
-write('a.txt','third\n'); t.send('\x1b[I',0.3); ok('an unchanged text is read again',' 1  third' in t.show(),t.show())
+ok('it asks before it saves over a change of others',lambda: read('a.txt')==b'other text\n' and 'changed on the disk' in t.show(),lambda: t.show())
+t.send('n').send(C('s'),0.2).send('y',0.2); ok('Y saves over it',lambda: read('a.txt')==b'xone\n',lambda: read('a.txt'))
+write('a.txt','third\n'); t.send('\x1b[I',0.3); ok('an unchanged text is read again',lambda: ' 1  third' in t.show(),lambda: t.show())
 t.send(C('q')); ok('and it leaves',t.end()==0)
 
-t=go('a.txt'); t.send('zz').send(C('q')); ok('it asks before unsaved text is lost','Not saved' in t.show(),t.show())
-t.send('s',0.2).send(C('q')); ok('S saves',t.end()==0 and read('a.txt')==b'zzthird\n',read('a.txt'))
+t=go('a.txt'); t.send('zz').send(C('q')); ok('it asks before unsaved text is lost',lambda: 'Not saved' in t.show(),lambda: t.show())
+t.send('s',0.2).send(C('q')); ok('S saves',t.end()==0 and read('a.txt')==b'zzthird\n',lambda: read('a.txt'))
 
-t=go(); t.send('abc').send(C('s')).send('a.txt\r',0.2); ok('a new text asks before it takes the place of a file','exists already' in t.show() and read('a.txt')==b'zzthird\n',t.show())
-t.send('n').send(C('s')).send('sub/no.txt\r',0.2); ok('a save that fails says so','Not saved: there is no such folder' in t.show(),t.show())
-t.send(C('s')).send('b.py\r',0.2); ok('and then under a new name',os.path.exists('b.py') and read('b.py')==b'abc',t.show()); t.send(C('q')); t.end()
+t=go(); t.send('abc').send(C('s')).send('a.txt\r',0.2); ok('a new text asks before it takes the place of a file',lambda: 'exists already' in t.show() and read('a.txt')==b'zzthird\n',lambda: t.show())
+t.send('n').send(C('s')).send('sub/no.txt\r',0.2); ok('a save that fails says so',lambda: 'Not saved: there is no such folder' in t.show(),lambda: t.show())
+t.send(C('s')).send('b.py\r',0.2); ok('and then under a new name',lambda: os.path.exists('b.py') and read('b.py')==b'abc',lambda: t.show()); t.send(C('q')); t.end()
 
 write('w.html','<p>Letter from Jos\u00e9</p><p>Second line</p>'.encode('utf-16')); subprocess.run(['/usr/bin/textutil','-convert','docx','w.html','-output','w.docx'],check=True); subprocess.run(['/usr/bin/textutil','-convert','doc','w.html','-output','w.doc'],check=True)
 for f in ('w.docx','w.doc'):
@@ -49,12 +61,12 @@ for f in ('w.docx','w.doc'):
     for _ in range(40):  # the converter of macOS is slow on a busy Mac
         if 'Second line' in t.show(): break
         t.read(0.25)
-    s=t.show(); ok(f'{f} shows its words','Letter from José' in s and 'Second line' in s,s)
+    s=t.show(); ok(f'{f} shows its words',lambda: 'Letter from José' in s and 'Second line' in s,s)
     t.send('!').send(C('s')).send(b'\r',0.3)
     if 'exists' in t.show(): t.send('y',0.3)
-    ok(f'{f} stays, and the words go to w.txt',read(f)==was and read('w.txt').startswith('!Letter from José'.encode()),t.show()); t.send(C('q')); t.end(); 
+    ok(f'{f} stays, and the words go to w.txt',lambda: read(f)==was and read('w.txt').startswith('!Letter from José'.encode()),lambda: t.show()); t.send(C('q')); t.end(); 
 
-write('old.txt','caf\u00e9\n'.encode('cp1252')); t=go('old.txt'); ok('an old encoding opens',"café" in t.show(),t.show()); t.send(C('q')); t.end()
+write('old.txt','caf\u00e9\n'.encode('cp1252')); t=go('old.txt'); ok('an old encoding opens',lambda: "café" in t.show(),lambda: t.show()); t.send(C('q')); t.end()
 for n,b,why in (('x.bin',b'ab\0cd','not a text file'),('u16.txt','hi'.encode('utf-16'),'UTF-16')):
     write(n,b); p=subprocess.run([E,'-t',n],capture_output=True,text=True); ok(f'{n} is refused with a reason',p.returncode==1 and why in p.stderr,p.stderr)
 for n,why in (('.','it is a folder'),('no/x.txt','no such folder')):
@@ -64,31 +76,31 @@ fake=os.path.join(D,'bin'); os.mkdir(fake)
 for n in ('pbcopy','pbpaste'): write(f'bin/{n}',f'#!/bin/sh\nexec /usr/bin/{n} -pboard ruler\n'); os.chmod(f'bin/{n}',0o755)
 env={'PATH':fake+':'+os.environ['PATH']}
 write('c.txt','日本 "$HOME" `x` é\nnext\n'); t=go('c.txt',env=env); t.send(b'\x1b[1;2B').send(C('c'),0.3).send(b'\x1b[1;5F').send(C('v'),0.3).send(C('s'),0.2); t.send(C('q')); t.end()
-ok('copy and paste keep every sign',read('c.txt').decode()=='日本 "$HOME" `x` é\nnext\n日本 "$HOME" `x` é\n',read('c.txt').decode())
-ok('the clipboard file is gone',not [f for f in os.listdir(os.environ.get('TMPDIR','/tmp')) if f.startswith('edit-clip-')])
+ok('copy and paste keep every sign',lambda: read('c.txt').decode()=='日本 "$HOME" `x` é\nnext\n日本 "$HOME" `x` é\n',lambda: read('c.txt').decode())
+ok('the clipboard file is gone',lambda: not [f for f in os.listdir(os.environ.get('TMPDIR','/tmp')) if f.startswith('edit-clip-')])
 
 big=('é日 line of a large paste\r'*200000).encode(); t=go('p.txt'); t0=time.time(); t.send(b'\x1b[200~'+big+b'\x1b[201~',0.4); el=time.time()-t0; t.send(C('s'),0.6).send(C('q')); t.end()
-ok(f'a paste of {len(big)//1000000} MB comes in whole ({el:.1f} s)',read('p.txt')==big.replace(b'\r',b'\n'),len(read('p.txt')) if os.path.exists('p.txt') else 'none')
+ok(f'a paste of {len(big)//1000000} MB comes in whole ({el:.1f} s)',lambda: read('p.txt')==big.replace(b'\r',b'\n'),lambda: len(read('p.txt')) if os.path.exists('p.txt') else 'none')
 
 t=go('gone.txt'); t.send('not saved yet'); os.close(t.fd); time.sleep(0.5)
-ok('text is kept when the terminal closes',os.path.exists('gone.txt.unsaved') and read('gone.txt.unsaved')==b'not saved yet',os.listdir('.'))
+ok('text is kept when the terminal closes',lambda: os.path.exists('gone.txt.unsaved') and read('gone.txt.unsaved')==b'not saved yet',lambda: os.listdir('.'))
 try: ok('and the program has ended',os.waitpid(t.pid,os.WNOHANG)[0]==t.pid)
 except ChildProcessError: pass
 
 t=go('gone.txt'); t.send('second'); os.close(t.fd); time.sleep(0.4)
-ok('a second one does not take its place',read('gone.txt.unsaved')==b'not saved yet' and os.path.exists('gone.txt.unsaved-2'),os.listdir('.'))
+ok('a second one does not take its place',lambda: read('gone.txt.unsaved')==b'not saved yet' and os.path.exists('gone.txt.unsaved-2'),lambda: os.listdir('.'))
 try: os.waitpid(t.pid,os.WNOHANG)
 except ChildProcessError: pass
 
 write('l.txt',''.join(f'line {i}\n' for i in range(1,501)))
 for a in (('+300','l.txt'),('l.txt:300',)):
-    t=go(*a); ok(f'edit {" ".join(a)}','300:1' in t.show() and 'line 300' in t.show(),t.show()); t.send(C('q')); t.end()
-t=go('l.txt'); t.send(b'\x1b[<0;8;3M').send(b'\x1b[<0;8;3m'); ok('a click sets the cursor','3:3' in t.show(),t.show())
-t.send(b'\x1b[<65;8;3M'); ok('the wheel moves the view only',t.show().startswith('  4  line 4') and '3:3' in t.show(),t.show())
-t.send(b'\x1b[<0;6;1M'+b'\x1b[<32;6;2M'+b'\x1b[<0;6;2m').send(b'\x7f').send(C('s'),0.2); ok('a drag selects',b'line 3\nline 5\n' in read('l.txt'),read('l.txt')[:60])
+    t=go(*a); ok(f'edit {" ".join(a)}',lambda: '300:1' in t.show() and 'line 300' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
+t=go('l.txt'); t.send(b'\x1b[<0;8;3M').send(b'\x1b[<0;8;3m'); ok('a click sets the cursor',lambda: '3:3' in t.show(),lambda: t.show())
+t.send(b'\x1b[<65;8;3M'); ok('the wheel moves the view only',lambda: t.show().startswith('  4  line 4') and '3:3' in t.show(),lambda: t.show())
+t.send(b'\x1b[<0;6;1M'+b'\x1b[<32;6;2M'+b'\x1b[<0;6;2m').send(b'\x7f').send(C('s'),0.2); ok('a drag selects',lambda: b'line 3\nline 5\n' in read('l.txt'),lambda: read('l.txt')[:60])
 import fcntl,termios,struct
 t.rows,t.cols=10,40; t.g=[[' ']*40 for _ in range(10)]; t.st=[['']*40 for _ in range(10)]; fcntl.ioctl(t.fd,termios.TIOCSWINSZ,struct.pack('HHHH',10,40,0,0)); os.kill(t.pid,signal.SIGWINCH); t.read(0.3)
-ok('a new window size is followed',t.g[9][1]=='l' and 'F1 keys' in t.show(),t.show()); t.send(b'\x1bOP',0.2); ok('F1 shows the keys','Ctrl S' in t.show(),t.show()); t.send(b'\x1b',0.2).send(C('q')); t.end()
+ok('a new window size is followed',lambda: t.g[9][1]=='l' and 'F1 keys' in t.show(),lambda: t.show()); t.send(b'\x1bOP',0.2); ok('F1 shows the keys',lambda: 'Ctrl S' in t.show(),lambda: t.show()); t.send(b'\x1b',0.2).send(C('q')); t.end()
 
 a=b'A'*3_000_000+b'\n'; b=b'B'+a; write('k.txt',a); whole=0; random.seed(3)
 for i in range(12):

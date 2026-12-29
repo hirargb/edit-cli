@@ -1,9 +1,16 @@
 #!/bin/zsh
-# All tests on out/edit: the code, the terminal, the window. Build first.
+# All tests on out/edit, side by side: the code, the terminal, the window. Build first.
 cd "${0:A:h}/.."
-export PATH=$HOME/.blood/bin:$PATH BLOOD_TOOLCHAIN_AUTO=0
+out=$(mktemp -d)
+tools/check.sh > $out/code 2>&1 & code=$!
+python3 -I tests/real.py out/edit > $out/terminal 2>&1 & terminal=$!
+python3 -I tests/window.py out/edit > $out/window 2>&1 & window=$!
 bad=0
-blood test 2>&1 | tail -3; (( pipestatus[1] )) && bad=1
-python3 -I tests/real.py out/edit | tail -3; (( pipestatus[1] )) && bad=1
-python3 -I tests/window.py out/edit | tail -3; (( pipestatus[1] )) && bad=1
+for part in code terminal window; do
+    wait ${(P)part} || bad=1
+    print "== $part"
+    grep -E "^FAIL|Error" -A3 $out/$part
+    tail -2 $out/$part
+done
+rm -r $out
 exit $bad

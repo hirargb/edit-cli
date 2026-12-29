@@ -2,12 +2,13 @@
 namespace edit
 
 fn save(mut a: App, given: str, sure: bool, mut seen: Seen) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
-    let path = given.clone()
-    if path.starts_with("~/") { path = "${std.sys.Env.var("HOME") ?? "~"}/${given[2..given.len()]}" }
-    path = try { std.sys.Fs.resolve(path)? } catch { _ => path }
+    let path = home(given)
+    path = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { .. } => path }
     let now = seen_of(path)
     if !sure && now.there {
-        if path != a.path || !seen.there { if !seen.there || now != seen { a.input = move path; a.mode = .AskExists; return } }
+        if path != a.path || !seen.there {
+            if !seen.there || now != seen { a.input = move path; a.mode = .AskExists; return }
+        }
         else if now != seen { a.mode = .AskDisk; return }
     }
     let text = a.doc.whole()
@@ -20,7 +21,9 @@ fn save(mut a: App, given: str, sure: bool, mut seen: Seen) needs { std.sys.Fs, 
     if path != a.path { a.renamed(path) }
     a.say("Saved", false)
     if a.kind is .Json && text.len() < 4_000_000 {
-        if json_layout(text, 2) is .Err(e) { a.say("Saved, but it is not valid JSON: line ${place_of(text, e.at).line + 1}, ${e.why}.", true) }
+        if json_layout(text, 2) is .Err(e) {
+            a.say("Saved, but it is not valid JSON: line ${place_of(text, e.at).line + 1}, ${e.why}.", true)
+        }
     }
 }
 

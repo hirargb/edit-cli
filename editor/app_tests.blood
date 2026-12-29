@@ -123,13 +123,17 @@ test "any keys keep the cursor in the text" (seed: u64) {
     let first = "ab,cd é日\n\tx {}\n\n\"q,r\",last\n"
     let a = open(first, names[seed % 4])
     a.cols = 34; a.rows = 8
-    let codes: Vec<u32> = [KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN, KEY_ENTER, KEY_TAB, KEY_BACKSPACE, KEY_DELETE, KEY_ESCAPE, 'a', 'b', ',', ' ', '{', 0x65E5, 'z', 'x', 'd', 'k', '/', 'f', 'j', 'e', 't', 'n', 'p']
+    let codes: Vec<u32> = [
+        KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
+        KEY_ENTER, KEY_TAB, KEY_BACKSPACE, KEY_DELETE, KEY_ESCAPE,
+        'a', 'b', ',', ' ', '{', 0x65E5, 'z', 'x', 'd', 'k', '/', 'f', 'j', 'e', 't', 'n', 'p',
+    ]
     let r = seed * 31 + 7
     for _ in 0..600 {
         r = (r * 1103515245 + 12345) % 2147483648
         let code = codes[(r / 13) % codes.len()]
         let m = (r / 1000) % 10
-        let mods: u8 = if m < 6 { 0 } else if m == 6 { terminal.MOD_SHIFT } else if m == 7 { terminal.MOD_ALT } else { terminal.MOD_CTRL }
+        let mods: u8 = match m { 6 => terminal.MOD_SHIFT, 7 => terminal.MOD_ALT, 8 | 9 => terminal.MOD_CTRL, _ => 0 }
         let _ = a.key(code, mods)
         if m == 3 { a.mouse(((r / 77) % 6).to_u8(), 0, (r / 5) % 40, (r / 9) % 9, 0, r) }
         assert a.cur.line < a.doc.lines && a.cur.col <= a.doc.len_of(a.cur.line)

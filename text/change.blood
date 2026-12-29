@@ -1,0 +1,130 @@
+/// Changes to a text: lines go out, others come in, and undo puts the old ones back.
+namespace edit
+
+/// One change: `removed` stood at line `at`, where `put` lines stand now.
+pub struct Change {
+    pub at: u64
+    pub removed: Vec<Chunk>
+    pub put: u64
+    pub was: Pos
+    pub now: Pos
+    /// Changes of one group are undone together.
+    pub group: u64
+}
+
+/// Makes a chunk begin at `line` and gives its place in the list.
+fn Doc.cut(mut d: Doc, line: u64) -> u64 {
+    if line >= d.lines { return d.chunks.len() }
+    let k = d.chunk_of(line)
+    let part = line - d.starts[k]
+    if part == 0 { return k }
+    let c = d.chunks[k]
+    let (a, _) = d.span_in(c, part)
+    d.chunks[k] = Chunk { piece: c.piece, from: c.from, to: a - 1, n: part, first: c.first }
+    d.chunks.insert_copy(k + 1, Chunk { piece: c.piece, from: a, to: c.to, n: c.n - part, first: c.first + part }) ?? ()
+    d.recount(k)
+    k + 1
+}
+
+/// Puts `put` in the place of `del` lines at line `at`, and gives back what stood there.
+fn Doc.splice(mut d: Doc, at: u64, del: u64, put: Vec<Chunk>) -> Vec<Chunk> {
+    let a = d.cut(at)
+    let b = d.cut(at + del)
+    let out: Vec<Chunk> = []
+    for i in a..b { out.push(d.chunks[i]) }
+    let had = b - a
+    let same = min(had, put.len())
+    for i in 0..same { d.chunks[a + i] = put[i] }
+    if put.len() > had && put.len() - had == 1 {
+        d.chunks.insert_copy(a + same, put[same]) ?? ()
+    } else if had > put.len() && had - put.len() == 1 {
+        let _ = d.chunks.remove_copy(a + same) ?? out[same]
+    } else if put.len() != had {
+        let all: Vec<Chunk> = Vec.with_capacity(d.chunks.len() + put.len())
+        for i in 0..a { all.push(d.chunks[i]) }
+        for c in put { all.push(c) }
+        for i in b..d.chunks.len() { all.push(d.chunks[i]) }
+        d.chunks = move all
+    }
+    d.recount(min(a, d.chunks.len()))
+    out
+}
+
+/// Replaces the text from `a` to `b` and gives the place after the new text. `glue` joins the
+/// change to the one before it when both are plain typing in one line.
+pub fn Doc.replace(mut d: Doc, a: Pos, b: Pos, text: str, was: Pos, glue: bool) -> Pos {
+    let all = ""
+    let last = d.line(b.line)
+    all.reserve(a.col + text.len() + last.len() - b.col)
+    all.push(d.line(a.line)[0..a.col])
+    all.push(text)
+    let end = all.len()
+    all.push(d.line(b.line)[b.col..d.len_of(b.line)])
+    d.redo.clear()
+    // Typing in one line writes over its own last piece, so a very long line is not kept once for each key.
+    let again = false
+    if glue && a.line == b.line && d.undo.len() > 0 && !text.contains("\n") {
+        let u = d.undo.len() - 1
+        let c = d.chunks[d.chunk_of(a.line)]
+        let last = c.n == 1 && c.piece > 0 && c.piece + 1 == d.pieces.len()
+        again = last && d.undo[u].group == d.group && d.undo[u].at == a.line && d.undo[u].put == 1
+    }
+    let piece = if again { d.pieces.len() - 1 } else { d.pieces.len() }
+    let (put, marks) = index(all, piece)
+    if again {
+        d.pieces[piece] = move all
+        d.marks[piece] = move marks
+    } else {
+        d.pieces.push(move all)
+        d.marks.push(move marks)
+    }
+    let n: u64 = 0
+    for c in put { n += c.n }
+    let line = a.line + n - 1
+    let col = if n == 1 { end } else {
+        let t: [u8] = text
+        text.len() - 1 - (std.bytes.rfind_byte(t, '\n') ?? 0)
+    }
+    let now = Pos { line, col }
+    if again {
+        let k = d.chunk_of(a.line)
+        d.chunks[k] = put[0]
+        let u = d.undo.len() - 1
+        d.undo[u].now = now
+    } else {
+        let removed = d.splice(a.line, b.line - a.line + 1, put)
+        d.undo.push(Change { at: a.line, removed, put: n, was, now, group: d.group })
+    }
+    d.rev += 1
+    now
+}
+
+/// Takes the last group back and gives where the cursor was.
+pub fn Doc.undo_one(mut d: Doc) -> Option<Pos> { d.turn(true) }
+
+pub fn Doc.redo_one(mut d: Doc) -> Option<Pos> { d.turn(false) }
+
+fn Doc.turn(mut d: Doc, back: bool) -> Option<Pos> {
+    let to: Option<Pos> = .None
+    let group: u64 = 0
+    d.low = d.lines
+    loop {
+        let from = if back { d.undo.len() } else { d.redo.len() }
+        if from == 0 { break }
+        let g = if back { d.undo[from - 1].group } else { d.redo[from - 1].group }
+        if to is .Some(_) && g != group { break }
+        group = g
+        let popped = if back { try d.undo.pop() } else { try d.redo.pop() }
+        let c = match move popped { .Ok(v) => v, .Err(_) => break }
+        let n: u64 = 0
+        for x in c.removed { n += x.n }
+        d.low = min(d.low, c.at)
+        let removed = d.splice(c.at, c.put, c.removed)
+        to = .Some(if back { c.was } else { c.now })
+        let other = Change { at: c.at, removed, put: n, was: c.was, now: c.now, group: c.group }
+        if back { d.redo.push(move other) } else { d.undo.push(move other) }
+        d.rev += 1
+    }
+    d.group += 1
+    to
+}

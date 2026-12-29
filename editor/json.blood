@@ -8,7 +8,9 @@ fn App.format(mut a: App) {
     match json_layout(all, a.indent) {
         .Ok(out) => {
             if all.ends_with("\n") { out.push("\n") }
-            if out == all { a.say("The layout is right already.", false) } else { a.set_all(out); a.say("Laid out. ${if a.window { "Cmd" } else { "Ctrl" }} Z takes it back.", false) }
+            if out == all { a.say("The layout is right already.", false); return }
+            a.set_all(out)
+            a.say("Laid out. ${a.ctrl_name()} Z takes it back.", false)
         },
         .Err(e) => {
             a.go(place_of(all, e.at), false)
@@ -20,7 +22,8 @@ fn App.format(mut a: App) {
 pub struct Wrong { pub at: u64, pub why: str }
 
 pub fn json_layout(s: str, indent: u64) -> Result<str, Wrong> {
-    let r: Result<str, std.json.Bad> = try std.json.format_pretty_with(s, std.json.PrettyOptions { indent, max_output: s.len() * 64 + 65536 })
+    let how = std.json.PrettyOptions { indent, max_output: s.len() * 64 + 65536 }
+    let r: Result<str, std.json.Bad> = try std.json.format_pretty_with(s, how)
     match move r {
         .Ok(v) => .Ok(move v),
         .Err(e) => .Err(Wrong { at: min(e.at, s.len()), why: "${e.expected} is missing" }),

@@ -1,0 +1,113 @@
+/// The parts of a row: which letters go out together, and how they look. The terminal and the
+/// window draw the same parts.
+namespace edit
+
+/// The kinds of colour, as numbers: 1 word of the language, 2 text in quotes, 3 remark, 4 number,
+/// 5 type, 6 name, 7 fault.
+pub fn tone_code(t: syntax.Tone) -> u8 {
+    match t {
+        .Keyword => 1, .StringLit | .Addition => 2, .Comment => 3, .Number | .Constant => 4,
+        .Type | .Info => 5, .Function | .Property => 6, .Deletion => 7, _ => 0,
+    }
+}
+
+/// What a draw needs again and again.
+pub struct Brush {
+    pub spans: Vec<syntax.Span> = []
+    pub rows: Vec<u64> = []
+    pub glyphs: Vec<Glyph> = []
+    pub hits: Vec<u64> = []
+    pub parts: Vec<Part> = []
+    /// Letters beyond ASCII stay parts of their own, so that a window can put each in its place.
+    pub alone: bool = false
+}
+
+/// A piece of a row that is drawn in one go: columns `x` to `x + w`, bytes `at` to `end`.
+@derive(Copy)
+pub struct Part { pub x: u64, pub w: u64, pub at: u64, pub end: u64, pub kind: GlyphKind, pub look: Look }
+
+@derive(Copy, Eq)
+pub struct Look { pub tone: u8 = 0, pub picked: bool = false, pub hit: bool = false, pub head: bool = false }
+
+/// The bytes of row `r` of a line that has `n` rows. `b.rows` holds where its rows start.
+pub fn App.row_span(a: App, b: Brush, line: u64, r: u64, n: u64) -> (u64, u64) {
+    let from = if r < b.rows.len() && n > 1 { b.rows[r] } else { 0 }
+    let to = if n > 1 && r + 1 < n { b.rows[r + 1] } else { a.doc.len_of(line) }
+    (from, to)
+}
+
+/// Fills `b.parts` with what is seen of a row. The colours of the line are in `b.spans`.
+pub fn App.parts(a: App, mut b: Brush, line: u64, r: u64, n: u64) {
+    let s = a.doc.line(line)
+    let (from, to) = a.row_span(b, line, r, n)
+    let left = if n > 1 { 0 } else { a.left }
+    seen(s, from, to, left, left + a.wide(), a.table, mut b.glyphs)
+    let (sa, sb) = a.marked(line, s.len())
+    // The matches of the search that lie in what is seen.
+    b.hits.clear()
+    b.parts.clear()
+    let q = a.query.len()
+    if q > 0 && b.glyphs.len() > 0 {
+        let at = less(b.glyphs[0].at, q)
+        let end = min(s.len(), b.glyphs[b.glyphs.len() - 1].end + q)
+        let any = any_case(a.query)
+        while find_in(s, at, end, a.query, any) is .Some(p) { b.hits.push(p); at = p + q }
+    }
+    let head = a.table.cut != 0 && line == 0
+    let k: u64 = 0
+    let h: u64 = 0
+    for i in 0..b.glyphs.len() {
+        let c = b.glyphs[i]
+        if c.kind is .Hidden { continue }
+        while k < b.spans.len() && b.spans[k].end <= c.at { k += 1 }
+        while h < b.hits.len() && b.hits[h] + q <= c.at { h += 1 }
+        let look = Look {
+            tone: if !head && k < b.spans.len() && b.spans[k].start <= c.at { tone_code(b.spans[k].tone) } else { 0 },
+            picked: c.at >= sa && c.at < sb,
+            hit: h < b.hits.len() && b.hits[h] <= c.at,
+            head,
+        }
+        if c.kind is .Text && b.parts.len() > 0 && !(b.alone && c.end - c.at > 1) {
+            let j = b.parts.len() - 1
+            let p = b.parts[j]
+            // Letters of one look go out together.
+            let joins = p.kind is .Text && p.end == c.at && p.look == look && p.x + p.w == c.x
+            if joins && !(b.alone && s.byte(p.at) >= 128) {
+                b.parts[j].end = c.end
+                b.parts[j].w = p.w + c.w
+                continue
+            }
+        }
+        b.parts.push(Part { x: c.x, w: c.w, at: c.at, end: c.end, kind: c.kind, look })
+    }
+}
+
+/// A sign for a character that has no shape of its own.
+pub fn control(b: u8) -> str {
+    let t = ""
+    t.push_scalar(if b == 127 { 0x2421 } else { 0x2400 + b.to_u32() })
+    t
+}
+
+/// The part of a line that is selected. An end past the line means that its line end is selected too.
+pub fn App.marked(a: App, line: u64, n: u64) -> (u64, u64) {
+    let .Some(r) = a.range() else { return (0, 0) }
+    let (x, y) = r
+    if line < x.line || line > y.line { return (0, 0) }
+    (if line == x.line { x.col } else { 0 }, if line == y.line { y.col } else { n + 1 })
+}
+
+pub fn App.question(a: App) -> str {
+    match a.mode {
+        .Find => "Find: ",
+        .From => "Replace: ",
+        .To => "With: ",
+        .Line => "Go to line: ",
+        .Name => "Save as: ",
+        .Open => "Open: ",
+        .AskQuit => "Not saved. S saves, Y leaves without it, N stays.",
+        .AskDisk => "The file has changed on the disk. Save over it? Y or N",
+        .AskExists => "That file exists already. Save over it? Y or N",
+        _ => "",
+    }
+}

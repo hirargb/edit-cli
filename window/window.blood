@@ -61,7 +61,10 @@ pub fn Win.asks(w: Win) -> bool { w.app.mode is .Find | .From | .To | .Line | .N
 pub fn Win.sheet(w: Win) -> bool { w.app.mode is .AskQuit | .AskDisk | .AskExists | .Help }
 
 /// The height that is there for the text.
-pub fn Win.room(w: Win) -> f32 { let r = w.h - TOP - 1.0 - FOOT - if w.asks() { BAR } else { 0.0 }; if r > w.lh { r } else { w.lh } }
+pub fn Win.room(w: Win) -> f32 {
+    let r = w.h - TOP - 1.0 - FOOT - if w.asks() { BAR } else { 0.0 }
+    if r > w.lh { r } else { w.lh }
+}
 
 fn count_of(x: f32) -> u64 { if x > 0.0 { x.to_u64() } else { 0 } }
 
@@ -85,7 +88,11 @@ pub fn Win.scroll(mut w: Win, dy: f32) {
     while w.off < 0.0 && turns < 100000 {
         let was = w.app.top
         w.app.scroll(false, 1)
-        if w.app.top == was || w.app.top.line < w.app.head() { w.off = 0.0; w.app.top.line = max(w.app.top.line, w.app.head()); break }
+        if w.app.top == was || w.app.top.line < w.app.head() {
+            w.off = 0.0
+            w.app.top.line = max(w.app.top.line, w.app.head())
+            break
+        }
         w.off += w.lh
         turns += 1
     }
@@ -97,9 +104,24 @@ pub fn Win.scroll(mut w: Win, dy: f32) {
         turns += 1
     }
     // The last row may go up to the top, not beyond it.
-    if w.app.top.line + 1 >= w.app.doc.lines { let n = w.app.top; w.app.scroll(true, 1); if w.app.top == n { w.off = 0.0 } else { w.app.top = n } }
+    if w.app.top.line + 1 >= w.app.doc.lines {
+        let last = w.app.top
+        w.app.scroll(true, 1)
+        if w.app.top == last { w.off = 0.0 } else { w.app.top = last }
+    }
 }
 
+/// Moves the view sideways by whole letters and keeps the rest for the next move.
+fn Win.slide(mut w: Win, dx: f32) {
+    w.side += dx
+    let back = w.side < 0.0
+    let n = count_of((if back { -w.side } else { w.side }) / w.cw)
+    let part = n.to_f32() * w.cw
+    w.app.left = if back { less(w.app.left, n) } else { min(w.app.left + n, w.longest()) }
+    w.side += if back { part } else { -part }
+}
+
+/// The view goes to where the rail at the side is held.
 fn Win.rail(mut w: Win, y: f32) {
     let part = y / w.room()
     let n = w.app.doc.lines.to_f32()
@@ -151,11 +173,7 @@ pub fn Win.take(mut w: Win, move said: Said) -> Act {
         .Wheel { dx, dy } => {
             if w.sheet() { return .None }
             w.scroll(dy)
-            if !w.app.wrap || w.app.table.cut != 0 {
-                w.side += dx
-                let n = count_of((if w.side < 0.0 { -w.side } else { w.side }) / w.cw)
-                if w.side < 0.0 { w.app.left = less(w.app.left, n); w.side += n.to_f32() * w.cw } else { w.app.left = min(w.app.left + n, w.longest()); w.side -= n.to_f32() * w.cw }
-            }
+            if !w.app.wrap || w.app.table.cut != 0 { w.slide(dx) }
             return .None
         },
         .Size { w: x, h: y, focused } => {
@@ -179,7 +197,6 @@ pub fn Win.take(mut w: Win, move said: Said) -> Act {
     if w.app.mode is .Edit | .Find | .Line { w.app.follow() }
     // The keys move the view by whole rows.
     if w.app.top != was { w.off = 0.0 } else if w.off > 0.0 && w.app.cur.line == w.app.top.line { w.off = 0.0 }
-    // The colours of what is seen are known before the draw, which changes nothing.
     act
 }
 
@@ -227,11 +244,12 @@ pub fn Win.caret(w: Win) -> ui.ImeCursor {
 /// Whether the pointer drags outside the text, so that the view must go on by itself.
 pub fn Win.pulls(w: Win) -> bool { w.hold is .Text && (w.py < 0.0 || w.py > w.room()) }
 
-/// Reads the colours up to what is seen, and widens the columns of a table to it.
+/// Reads the colours up to what is seen, and widens the columns of a table to it. The draw changes nothing.
 pub fn Win.ready(mut w: Win) {
     let _ = w.app.colours.at(w.app.doc, w.app.top.line)
     if w.app.table.cut != 0 {
-        for i in w.app.top.line..min(w.app.doc.lines, w.app.top.line + w.app.high() + 2) { widen(mut w.app.table, w.app.doc.line(i), 40, .None) }
+        let end = min(w.app.doc.lines, w.app.top.line + w.app.high() + 2)
+        for i in w.app.top.line..end { widen(mut w.app.table, w.app.doc.line(i), 40, .None) }
     }
 }
 

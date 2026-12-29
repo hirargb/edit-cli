@@ -2,7 +2,8 @@
 namespace edit
 
 pub fn App.range(a: App) -> Option<(Pos, Pos)> {
-    if a.mark is .Some(m) && m != a.cur { if m.before(a.cur) { .Some((m, a.cur)) } else { .Some((a.cur, m)) } } else { .None }
+    let .Some(m) = a.mark else { return .None }
+    if m == a.cur { .None } else if m.before(a.cur) { .Some((m, a.cur)) } else { .Some((a.cur, m)) }
 }
 
 fn App.go(mut a: App, p: Pos, keep: bool) {
@@ -12,7 +13,10 @@ fn App.go(mut a: App, p: Pos, keep: bool) {
     a.last = .Other
 }
 
-fn App.vertical(mut a: App, down: bool, n: u64, keep: bool) {
+@derive(Copy, Eq)
+pub enum Way { Up, Down }
+
+fn App.vertical(mut a: App, way: Way, n: u64, keep: bool) {
     let r: Vec<u64> = []
     a.rows_at(a.cur.line, mut r)
     let k = row_of(r, a.cur.col)
@@ -20,10 +24,10 @@ fn App.vertical(mut a: App, down: bool, n: u64, keep: bool) {
     let line = a.cur.line
     let left = n
     while left > 0 {
-        if down {
+        if way is .Down {
             if k + 1 < r.len() { k += 1 }
             else if line + 1 < a.doc.lines { line += 1; a.rows_at(line, mut r); k = 0 }
-            else { a.go(Pos { line, col: a.doc.len_of(line) }, keep); return }
+            else { a.go(a.end_of(line), keep); return }
         } else {
             if k > 0 { k -= 1 }
             else if line > 0 { line -= 1; a.rows_at(line, mut r); k = r.len() - 1 }
@@ -65,6 +69,17 @@ fn App.next(a: App) -> Pos {
 fn App.prev(a: App) -> Pos {
     if a.cur.col > 0 { Pos { line: a.cur.line, col: before(a.doc.line(a.cur.line), a.cur.col) } }
     else if a.cur.line > 0 { Pos { line: a.cur.line - 1, col: a.doc.len_of(a.cur.line - 1) } } else { a.cur }
+}
+
+pub fn App.end_of(a: App, line: u64) -> Pos { Pos { line, col: a.doc.len_of(line) } }
+
+/// Left and right leave a selection at its near end.
+fn App.step_left(mut a: App, keep: bool) {
+    if !keep && a.range() is .Some(r) { let (x, _) = r; a.go(x, false) } else { a.go(a.prev(), keep) }
+}
+
+fn App.step_right(mut a: App, keep: bool) {
+    if !keep && a.range() is .Some(r) { let (_, y) = r; a.go(y, false) } else { a.go(a.next(), keep) }
 }
 
 /// Home goes to the first letter of the line, and from there to its start.
