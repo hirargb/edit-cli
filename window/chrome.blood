@@ -168,7 +168,7 @@ fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
         if whole && w.w > 560.0 { label(mut v, "lines", a.rows_told(), c.quiet, 11.5, false) }
         if w.w > 680.0 { label(mut v, "kind", kind_name(a), c.quiet, 11.5, false) }
         let table = a.table.cut != 0
-        if a.kind is .Json { word(mut v, "format", "Lay out", c, 'j') }
+        if a.kind is .Json { word(mut v, "format", "Format", c, 'j') }
         if a.kind is .Csv { word(mut v, "table", if table { "Show as text" } else { "Show as table" }, c, 't') }
         if table { word(mut v, "filter", if a.order.only == "" { "Filter rows" } else { "Filter on" }, c, 'u') }
         if a.kind is .Markdown { word(mut v, "page", if w.page.on { "Show as text" } else { "Preview" }, c, 't') }

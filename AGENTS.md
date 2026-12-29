@@ -4,8 +4,9 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 
 ## This project
 
-- Read `docs/CONTEXT.md` first: the user's words, the decisions, the lessons on Blood and the open questions. Write each new direction there the same day.
-- `edit` opens a text in a window of its own (the user, 29 Dec 2026: "it should be an UI not cli based but UI opens using cli"); `-t` stays in the terminal. `README.md` is for people who use it, `CONTRIBUTING.md` has the parts and the tests, `docs/BENCHMARKS.md` the comparison with other editors.
+- Read `docs/CONTEXT.md` first: what was asked for, the rules, the lessons on Blood and the open questions. Write each new direction there the same day, in plain English. `docs/ARCHITECTURE.md` says how the program works.
+- Write documents in short, plain English with contractions. Tell the reader what to do.
+- `edit` opens a text in a window of its own (the user, 29 Dec 2026: "it should be an UI not cli based but UI opens using cli"); `-t` stays in the terminal. `README.md` is for people who use it, `CONTRIBUTING.md` has the tests and the release, `docs/BENCHMARKS.md` the comparison with other editors.
 - The compiler is pinned to 0.0.25 in `workspace.blood`. Libraries come only from Blood's own repo: `terminal`, `syntax`, `ui`, `ui.app` and `ui.tokens`.
 - `edit` must never name `ui` as a dependency: it would load the window parts of macOS at each start in the terminal. Code of the window names things of the editor with their package: `edit.App`.
 - `editor/` stays free of disk, terminal and window, so each key can be tested. Add a test with each new key, and see it fail once.

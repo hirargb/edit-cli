@@ -2,7 +2,8 @@
 
 <p align="center">
   <b>A whole text editor in 3.5 MB.</b><br>
-  Code, CSV tables and Markdown, in a window or in your terminal. Written in <a href="https://blood-lang.org">Blood</a>.
+  Opens code, CSV and Markdown in a window or right in your terminal.<br>
+  Written in <a href="https://blood-lang.org">Blood</a>. No Electron inside.
 </p>
 
 <p align="center">
@@ -40,7 +41,7 @@ brew trust --formula hirargb/edit-cli/edit-cli
 brew install edit-cli
 ```
 
-Homebrew 7 asks for the second line, because the formula is not in its own collection.
+Homebrew 7 wants the `trust` line for any formula outside its own collection.
 
 **Without Homebrew**
 
@@ -51,26 +52,30 @@ mkdir -p ~/.local/bin && cp edit-0.4.0-macos-arm64/edit* ~/.local/bin/
 
 If your shell can't find `edit` after that, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new terminal.
 
-Open a file in a window:
+Open a file. You get a window, and your terminal stays free:
 
 ```sh
 edit notes.md
 ```
 
-Or stay in the terminal:
+Working over SSH, or just prefer the terminal? Stay there:
 
 ```sh
 edit -t notes.md
 ```
 
+That's it. There's nothing to configure.
+
+On Linux, `edit` runs in the terminal. For now you [build it yourself](#build-from-source).
+
 ## What it's for
 
-- **Quick edits.** Change a config, a script or a commit message, then get back to work.
-- **Big files.** Open a 200 MB log and search it right away.
-- **CSV and TSV.** Edit cells in a table. Click a column to sort it, or press Cmd U to filter the rows.
-- **Markdown.** Press Cmd T to switch between the text and a preview.
-- **JSON.** Press Cmd J to format it. If the JSON is broken, `edit` shows you where.
-- **Word documents.** Read the text of DOC, DOCX, RTF and ODT files. Saving creates a `.txt` file and leaves the original alone.
+- **Quick edits.** Fix a config, a script or a commit message and get back to work.
+- **Huge files.** Open a 200 MB log and search it right away.
+- **CSV and TSV.** Edit cells in a real table. Click a column to sort it, or press Cmd U to filter the rows. The file keeps its own order.
+- **Markdown.** Press Cmd T to flip between the text and a preview.
+- **JSON.** Press Cmd J to format it. If it's broken, `edit` takes you to the mistake.
+- **Word documents.** Read the text of DOC, DOCX, RTF and ODT files. Your changes go to a new `.txt`, never into the document.
 
 <p align="center">
   <picture>
@@ -88,7 +93,7 @@ edit -t notes.md
 
 ## Benchmarks
 
-`edit -t` against the terminal editors that come with macOS. Lower is better.
+`edit -t` against the terminal editors that ship with macOS. Lower is better.
 
 | | edit -t | vim | nano (pico) | mg |
 | --- | ---: | ---: | ---: | ---: |
@@ -101,9 +106,9 @@ edit -t notes.md
 | Memory with a code file open | 3 MB | 9 MB | 4 MB | **2 MB** |
 | Syntax colors | yes | yes | no | no |
 
-<sub>Median times on an M1 Mac that was also doing other work, with syntax colors on in vim. On macOS, `nano` opens `pico`. mg and pico win on typing, scrolling and, for mg, memory. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
+<sub>Medians on an M1 Mac that was busy with other work, so compare the columns and don't read them as records. vim ran with syntax colors on. On macOS, `nano` opens `pico`. mg and pico win on typing and scrolling, and they don't color code. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
 
-In the window, sorting a CSV file with 1,000,000 rows takes 0.1 to 0.2 seconds.
+The window can sort a CSV file with 1,000,000 rows in 0.1 to 0.2 seconds.
 
 ## Commands
 
@@ -115,9 +120,10 @@ In the window, sorting a CSV file with 1,000,000 rows takes 0.1 to 0.2 seconds.
 | Stay in the terminal | `edit -t notes.md` |
 | Wait until the window closes | `edit -w notes.md` |
 | Print the version | `edit -v` |
-| See every option | `edit -h` |
 
-To write Git commit messages in `edit`:
+`edit --help` lists everything.
+
+Want Git to open your commit messages in `edit`? One line:
 
 ```sh
 git config --global core.editor "edit -w"
@@ -145,21 +151,32 @@ In the terminal, most of these use Ctrl instead of Cmd. Ctrl Q quits, Ctrl G goe
 
 ## Good to know
 
-It's early. Not there yet:
+It's early. Here's what's missing, and what may surprise you:
 
-- **An Apple signature.** macOS warns you if you download `edit` with a browser. The commands above don't cause that.
-- **Other systems.** There is no build for Intel Macs, Linux or Windows.
-- **Tabs, split views, plugins and settings.** Each file gets its own window.
-- **Images and links in the Markdown preview.** You see an image's description instead, and links don't open. The terminal has no preview.
-- **Line breaks inside CSV cells.** Those cells show up as two rows.
-- **Text that isn't UTF-8.** `edit` won't open UTF-16 or binary files.
-- **Colors on very long lines.** Lines over 20,000 bytes are plain.
+- **There are no tabs, split views or plugins.** Each file gets its own window.
+- **The preview** doesn't load images or open links, and the terminal doesn't have one.
+- **Linux** has no window, and reading DOCX, RTF or ODT there takes [pandoc](https://pandoc.org).
+- **Intel Macs and Windows** aren't supported.
+- **UTF-16 and binary files** won't open. `edit` reads and writes UTF-8.
+- **CSV cells with line breaks** show up as two rows.
+- **Lines over 20,000 bytes** lose their colors.
+- **Finder tags and hard links** are lost when you save, because `edit` writes a new file and swaps it in.
+- **There's no Apple signature.** macOS warns you if you download `edit` with a browser. The commands above don't trigger that.
 
-If a file changed on disk while you had it open, `edit` asks before it saves over it. Saving replaces the file with a new one, so Finder tags and hard links are lost.
+Your work is safer than it sounds: if a file changed on disk while you had it open, `edit` asks before it saves over it. If your terminal closes, unsaved text lands in a file next to the original.
 
 ## Build from source
 
-You need the Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood#install).
+<details>
+<summary>Three lines on a Mac, one more on Linux.</summary>
+
+[Install Blood](https://github.com/anomalyco/blood#install) first. On a Mac you also need the Xcode Command Line Tools. On Ubuntu:
+
+```sh
+sudo apt-get install clang lld zsh musl-dev
+```
+
+Then:
 
 ```sh
 blood toolchain install 0.0.25
@@ -167,12 +184,14 @@ git clone https://github.com/hirargb/edit-cli && cd edit-cli
 blood pkg fetch && tools/build.sh
 ```
 
-The two programs are then in `out/`. Keep them in one folder.
+You'll find the result in `out/`. On a Mac that's two programs, `edit` and `edit-window`. Keep them in the same folder.
+
+</details>
 
 ## Docs
 
-[Benchmarks](docs/BENCHMARKS.md) · [Contributing](CONTRIBUTING.md) · [Design decisions](docs/CONTEXT.md)
+[How it works](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
-[MIT](LICENSE). The parts of Blood inside `edit` are MIT as well.
+[MIT](LICENSE). Use it, change it, ship it. The parts of Blood inside are MIT too.
