@@ -45,8 +45,12 @@ t.send(C('s')).send('b.py\r',0.2); ok('and then under a new name',os.path.exists
 
 write('w.html','<p>Letter from Jos\u00e9</p><p>Second line</p>'.encode('utf-16')); subprocess.run(['/usr/bin/textutil','-convert','docx','w.html','-output','w.docx'],check=True); subprocess.run(['/usr/bin/textutil','-convert','doc','w.html','-output','w.doc'],check=True)
 for f in ('w.docx','w.doc'):
-    was=read(f); t=go(f); s=t.show(); ok(f'{f} shows its words','Letter from José' in s and 'Second line' in s,s)
-    t.send('!').send(C('s')).send(b'\r',0.3); 
+    was=read(f); t=go(f)
+    for _ in range(40):  # the converter of macOS is slow on a busy Mac
+        if 'Second line' in t.show(): break
+        t.read(0.25)
+    s=t.show(); ok(f'{f} shows its words','Letter from José' in s and 'Second line' in s,s)
+    t.send('!').send(C('s')).send(b'\r',0.3)
     if 'exists' in t.show(): t.send('y',0.3)
     ok(f'{f} stays, and the words go to w.txt',read(f)==was and read('w.txt').startswith('!Letter from José'.encode()),t.show()); t.send(C('q')); t.end(); 
 

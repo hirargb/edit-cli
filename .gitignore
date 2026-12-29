@@ -7,3 +7,6 @@
 *.o
 *.obj
 /edit
+/out/
+/reference/
+__pycache__/

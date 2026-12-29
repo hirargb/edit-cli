@@ -15,11 +15,13 @@ Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
 
 ## Build and test
 
-    blood test                                  unit, random and regression tests
-    blood build -o ~/.local/bin/edit            the program
-    python3 -I tests/window.py ~/.local/bin/edit  the real window: keys, mouse, scrolling, clipboard
-    python3 -I tests/real.py ~/.local/bin/edit  the real program in a pseudo-terminal
-    python3 -I tests/speed.py '~/.local/bin/edit -t' start time, key time, memory
+    tools/build.sh                               builds out/edit
+    tools/test.sh                                all tests on out/edit: code, terminal, window
+    python3 -I tests/window_speed.py out/edit    the window: start, key to frame, memory
+    python3 -I tests/speed.py 'out/edit -t'      the same for the terminal version
+    cp out/edit ~/.local/bin/edit.new && mv ~/.local/bin/edit.new ~/.local/bin/edit    installs it
+
+`docs/CONTEXT.md` says what was asked, what was decided and why, and what is open.
 
 ## Parts
 
