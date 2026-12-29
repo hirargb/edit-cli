@@ -17,7 +17,14 @@ const LONGEST: u64 = 20000
 
 /// The colours of a file, with the state kept at every 32nd line, and at the
 /// first line that was drawn last. `sure` is false when that one was a guess.
-pub struct Colours { pub kind: Kind, pub lang: str, pub marks: Vec<Ink> = [], pub here: Ink, pub here_line: u64 = 0, pub sure: bool = true }
+pub struct Colours {
+    pub kind: Kind
+    pub lang: str
+    pub marks: Vec<Ink> = []
+    pub here: Ink
+    pub here_line: u64 = 0
+    pub sure: bool = true
+}
 
 pub fn Colours.new(kind: Kind, lang: str) -> Colours {
     let k = Ink { lex: syntax.start(lang) }
@@ -42,7 +49,8 @@ pub fn kind_of(name: str) -> (Kind, str) {
         },
         "zshrc" | "bashrc" | "zprofile" | "bash_profile" | "zsh" | "command" => (.Code, "bash"),
         "mjs" | "cjs" | "vue" | "svelte" => (.Code, "js"),
-        "ini" | "conf" | "cfg" | "env" | "gitignore" | "gitconfig" | "editorconfig" | "properties" | "lock" => (.Code, "toml"),
+        "ini" | "conf" | "cfg" | "env" | "gitignore" | "gitconfig" | "editorconfig" | "properties"
+        | "lock" => (.Code, "toml"),
         "cc" | "cpp" | "cxx" | "hpp" | "hh" | "mm" | "metal" | "cs" | "java" | "glsl" | "wgsl" => (.Code, "c"),
         "patch" => (.Code, "diff"),
         _ => (.Code, if syntax.lang_from_name(ext) is .Plain { "generic" } else { ext }),
@@ -72,7 +80,9 @@ pub fn Ink.line(mut k: Ink, kind: Kind, s: str, mut out: Vec<syntax.Span>) {
     }
 }
 
-fn span(mut out: Vec<syntax.Span>, start: u64, end: u64, tone: syntax.Tone) { if end > start { out.push(syntax.Span { start, end, tone }) } }
+fn span(mut out: Vec<syntax.Span>, start: u64, end: u64, tone: syntax.Tone) {
+    if end > start { out.push(syntax.Span { start, end, tone }) }
+}
 
 fn blank(b: u8) -> bool { b == ' ' || b == '\t' }
 
@@ -102,11 +112,16 @@ fn Ink.markdown(mut k: Ink, s: str, mut out: Vec<syntax.Span>) {
     }
     if c == '>' { span(mut out, 0, n, .Comment); return }
     let i = a
-    if (c == '-' || c == '*' || c == '+') && a + 1 < n && s.byte(a + 1) == ' ' { span(mut out, a, a + 1, .Operator); i = a + 2 }
-    else if c >= '0' && c <= '9' {
+    if (c == '-' || c == '*' || c == '+') && a + 1 < n && s.byte(a + 1) == ' ' {
+        span(mut out, a, a + 1, .Operator)
+        i = a + 2
+    } else if c >= '0' && c <= '9' {
         let d = a
         while d < n && s.byte(d) >= '0' && s.byte(d) <= '9' { d += 1 }
-        if d + 1 < n && (s.byte(d) == '.' || s.byte(d) == ')') && s.byte(d + 1) == ' ' { span(mut out, a, d + 1, .Operator); i = d + 2 }
+        if d + 1 < n && (s.byte(d) == '.' || s.byte(d) == ')') && s.byte(d + 1) == ' ' {
+            span(mut out, a, d + 1, .Operator)
+            i = d + 2
+        }
     }
     while i < n {
         let b = s.byte(i)
@@ -123,7 +138,12 @@ fn Ink.markdown(mut k: Ink, s: str, mut out: Vec<syntax.Span>) {
             }
         } else if b == '[' {
             if close(s, i + 1, ']') is .Some(e) && e + 1 < n && s.byte(e + 1) == '(' {
-                if close(s, e + 2, ')') is .Some(z) { span(mut out, i, e + 1, .Function); span(mut out, e + 1, z + 1, .Comment); i = z + 1; continue }
+                if close(s, e + 2, ')') is .Some(z) {
+                    span(mut out, i, e + 1, .Function)
+                    span(mut out, e + 1, z + 1, .Comment)
+                    i = z + 1
+                    continue
+                }
             }
         }
         i += 1
@@ -136,7 +156,9 @@ fn close(s: str, from: u64, c: u8) -> Option<u64> {
     if p < s.len() { .Some(p) } else { .None }
 }
 
-pub fn word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128 }
+pub fn word_byte(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128
+}
 
 /// The state at the start of a line, kept for the draw that follows. Far from the part that is
 /// known it starts afresh a little above the line, and `fill` corrects that when nobody types.
@@ -177,6 +199,9 @@ fn Colours.more(mut c: Colours, d: Doc) {
     c.go(d, mut k, m * EVERY, (m + 1) * EVERY)
     c.marks.push(k)
 }
+
+/// Whether the colours at a line are still a guess.
+pub fn Colours.behind(c: Colours, line: u64) -> bool { !(c.kind is .Text | .Csv | .Document) && c.far(line) }
 
 /// Reads on towards `line`, a part at a time. Whether there is more to read.
 pub fn Colours.fill(mut c: Colours, d: Doc, line: u64) -> bool {

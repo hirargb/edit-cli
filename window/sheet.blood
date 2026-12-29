@@ -1,0 +1,88 @@
+/// The sheets over the text: the keys, and the questions.
+namespace edit
+
+pub const MAC_KEYS: [(str, str); 22] = [
+    ("Cmd S", "Save"),
+    ("Cmd Shift S", "Save under another name"),
+    ("Cmd O", "Open another file"),
+    ("Cmd W", "Close the window"),
+    ("Cmd Z, Cmd Shift Z", "Undo, redo"),
+    ("Cmd F", "Find"),
+    ("Cmd G", "Next match"),
+    ("Cmd R", "Replace, all or one at a time"),
+    ("Cmd B", "Go to the partner of a bracket"),
+    ("Cmd L", "Go to a line"),
+    ("Cmd arrows", "Start or end of the line or the text"),
+    ("Option left, right", "Go by words"),
+    ("Option up, down", "Move the line"),
+    ("Cmd D", "Double the line"),
+    ("Cmd K", "Delete the line"),
+    ("Cmd /", "Comment the line or take that away"),
+    ("Tab", "Indent, or the next cell of a table"),
+    ("Shift Tab", "Less indent, or the previous cell"),
+    ("Cmd E", "Wrap long lines or let them run on"),
+    ("Cmd J", "Lay out JSON and check it"),
+    ("Cmd T", "CSV as a table or as text"),
+    ("Cmd +, -, 0", "Larger, smaller, usual letters"),
+]
+
+/// A sheet over the text: a question with its answers, or the keys.
+fn Win.over(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let help = w.app.mode is .Help
+    // A sheet that takes the input itself would lose the keys right after it opens.
+    let shade = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(ui.Color.srgb(0, 0, 0, if w.light { 0.25 } else { 0.45 }))
+    })
+    let card = v.style(ui.Style {
+        overlay: true
+        blocks_input: false
+        bg: .Some(c.panel)
+        radius: 12.0
+        border_w: 1.0
+        border: .Some(c.line)
+        pad: ui.Insets.all(20.0)
+    })
+    let all = ui.Box { w: .Fixed { pt: w.w }, h: .Fixed { pt: w.h }, align: .Center, justify: .Center, style: shade }
+    let wide: f32 = if help { 460.0 } else { 400.0 }
+    v.col("over", all) { mut v =>
+        v.col("sheet", ui.Box { w: .Fixed { pt: wide }, gap: if help { 5.0 } else { 14.0 }, style: card }) { mut v =>
+            if help { w.keys(mut v, c) } else { w.question(mut v, c) }
+        }
+    }
+}
+
+fn Win.keys(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let name = v.style(ui.Style { color: .Some(c.text), font: ui.Font { size_pt: 12.0 } })
+    label(mut v, "title", "Keys", c.text, 14.0, true)
+    for i in 0..MAC_KEYS.len() {
+        let (k, what) = MAC_KEYS[i]
+        v.row_ix(i, ui.Box { gap: 12.0, align: .Center }) { mut v =>
+            v.text_box("k", k, .Fixed { pt: 140.0 }, .Hug, name)
+            label(mut v, "what", what, c.quiet, 12.0, false)
+        }
+    }
+    v.row("ends", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        key(mut v, "shut", "Close", c, true, KEY_ESCAPE, 0)
+    }
+}
+
+fn Win.question(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let a = w.app
+    let name = if a.path == "" { "This text" } else { name_of(a.path) }
+    let (title, more) = match a.mode {
+        .AskQuit => ("Save the changes?", "$name has changes that are not saved."),
+        .AskDisk => ("Save over the file?", "$name has changed on the disk since you opened it."),
+        _ => ("Save over that file?", "${name_of(a.input)} exists already."),
+    }
+    label(mut v, "title", title, c.text, 14.0, true)
+    label(mut v, "more", more, c.quiet, 12.5, false)
+    v.row("ends", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+        key(mut v, "no", "Cancel", c, false, 'n', 0)
+        if a.mode is .AskQuit {
+            key(mut v, "drop", "Do not save", c, false, 'y', 0)
+            key(mut v, "save", "Save", c, true, 's', 0)
+        } else { key(mut v, "yes", "Save over it", c, true, 'y', 0) }
+    }
+}

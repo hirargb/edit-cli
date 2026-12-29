@@ -69,7 +69,8 @@ pub fn Walk.next(mut w: Walk, s: str, t: Table) -> Glyph {
 
 /// Whether each byte of `s[from..to]` takes one cell: then nothing has to be counted.
 fn even(s: str, from: u64, to: u64, t: Table) -> bool {
-    t.cut == 0 && to <= s.len() && from <= to && s.is_char_boundary(to) && s[from..to].is_ascii() && std.bytes.find_byte(s, from, to, '\t') >= to
+    if t.cut != 0 || from > to || to > s.len() || !s.is_char_boundary(to) { return false }
+    s[from..to].is_ascii() && std.bytes.find_byte(s, from, to, '\t') >= to
         && (to == s.len() || s.byte(to) < 128)
 }
 
@@ -99,7 +100,8 @@ pub fn byte_at(s: str, from: u64, to: u64, x: u64, t: Table) -> u64 {
 /// The characters of `s[from..to]` that are seen between the columns `left` and `right`.
 pub fn seen(s: str, from: u64, to: u64, left: u64, right: u64, t: Table, mut out: Vec<Glyph>) {
     out.clear()
-    let w = if left > 0 && from + left < to && even(s, from, from + left, t) { Walk { at: from + left, x: left } } else { Walk { at: from } }
+    let skips = left > 0 && from + left < to && even(s, from, from + left, t)
+    let w = if skips { Walk { at: from + left, x: left } } else { Walk { at: from } }
     while w.at < to {
         let g = w.next(s, t)
         if g.x >= right { break }

@@ -1,0 +1,197 @@
+/// Draws the editor into the grid of the terminal library, which sends only the cells that
+/// changed. The colours are the sixteen of the terminal, so they suit its own light or dark look.
+namespace edit
+
+/// The two brackets of a pair.
+const STRONG_LINE: terminal.Attr = terminal.Attr { bits: ui.tokens.ATTR_UNDERLINE | ui.tokens.ATTR_BOLD }
+const STRONG: terminal.Attr = terminal.Attr { bits: ui.tokens.ATTR_REVERSE | ui.tokens.ATTR_BOLD }
+
+fn ink(idx: u8, attr: terminal.Attr) -> terminal.Style { terminal.Style { fg: .Ansi { idx }, bg: .Default, attr } }
+
+fn usual(attr: terminal.Attr) -> terminal.Style { terminal.Style { fg: .Default, bg: .Default, attr } }
+fn plain() -> terminal.Style { usual(terminal.ATTR_NONE) }
+fn faint() -> terminal.Style { ink(8, terminal.ATTR_NONE) }
+
+/// Writes a text that must not go past `room` cells, and gives the column after it.
+fn put(mut g: terminal.Grid, x: u64, y: u64, room: u64, text: str, style: terminal.Style) -> u64 {
+    terminal.put_str_clipped(mut g, x, y, room, text, style)
+}
+
+fn wide_of(s: str) -> u64 { ui.tokens.str_width_with(s, .Unicode) }
+
+const INKS: [u8; 8] = [0, 5, 2, 8, 3, 6, 4, 1]
+
+fn style_of(l: Look) -> terminal.Style {
+    let style = if l.head { usual(terminal.ATTR_BOLD) }
+        else if l.tone > 0 { ink(INKS[l.tone.to_u64()], terminal.ATTR_NONE) }
+        else { plain() }
+    if l.picked { return terminal.Style { fg: style.fg, bg: .Default, attr: terminal.ATTR_REVERSE } }
+    if l.hit { return terminal.Style { fg: .Ansi { idx: 0 }, bg: .Ansi { idx: 3 }, attr: terminal.ATTR_NONE } }
+    if l.pair { style.attr = STRONG_LINE }
+    style
+}
+
+pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
+    a.know()
+    if a.table.cut != 0 {
+        // The columns are as wide as what is seen needs.
+        for i in a.top.line..min(a.doc.lines, a.top.line + a.high()) { widen(mut a.table, a.doc.line(i), 40, .None) }
+        a.row(mut g, mut b, 0, 0, 0, 1)
+        let k = Ink { lex: syntax.start("") }
+        let y: u64 = 1
+        for i in max(a.top.line, 1)..a.doc.lines {
+            if y > a.high() { break }
+            let _ = k
+            b.spans.clear()
+            a.row(mut g, mut b, i, 0, y, 1)
+            y += 1
+        }
+    } else {
+        let k = a.colours.at(a.doc, a.top.line)
+        let y: u64 = 0
+        let line = a.top.line
+        let skip = a.top.col
+        while y < a.high() && line < a.doc.lines {
+            k.line(a.kind, a.doc.line(line), mut b.spans)
+            a.rows_at(line, mut b.rows)
+            let n = b.rows.len()
+            for r in min(skip, n - 1)..n {
+                if y >= a.high() { break }
+                a.row(mut g, mut b, line, r, y, n)
+                y += 1
+            }
+            skip = 0
+            line += 1
+        }
+    }
+    a.foot(mut g)
+    if a.mode is .Help { a.help(mut g) }
+}
+
+/// One row of the screen: row `r` of line `line`, at `y`.
+fn App.row(a: App, mut g: terminal.Grid, mut b: Brush, line: u64, r: u64, y: u64, n: u64) {
+    let s = a.doc.line(line)
+    let gut = a.gutter()
+    let wide = a.wide()
+    let here = line == a.cur.line
+    if gut > 0 && r == 0 {
+        let t = "${line + 1}"
+        let _ = put(mut g, less(gut, t.len() + 2), y, t.len(), t, if here { plain() } else { faint() })
+    }
+    let (from, to) = a.row_span(b, line, r, n)
+    let left = if n > 1 { 0 } else { a.left }
+    a.parts(mut b, line, r, n)
+    let (_, sb) = a.marked(line, s.len())
+    for i in 0..b.parts.len() {
+        let c = b.parts[i]
+        let style = style_of(c.look)
+        let special = style.attr != terminal.ATTR_NONE
+        let x = gut + less(c.x, left)
+        let room = less(gut + wide, x)
+        match c.kind {
+            .Text => if c.x >= left { let _ = terminal.put_str_range(mut g, x, y, room, s, c.at, c.end, style) },
+            .Tab => if special { terminal.clear_rect(mut g, terminal.rect(x, y, min(c.w, room), 1), style) },
+            .Control => {
+                let look = if special { style } else { ink(1, terminal.ATTR_NONE) }
+                let _ = put(mut g, x, y, 1, control(s.byte(c.at)), look)
+            },
+            .Bar => { let _ = put(mut g, x, y, 1, "│", if c.look.picked { style } else { faint() }) },
+            .Hidden => (),
+        }
+    }
+    if here && a.mode is .Edit {
+        // The cursor at the end of a full row waits on its last cell.
+        let mine = a.cur.col >= from && (a.cur.col < to || to == s.len())
+        if mine {
+            let x = x_of(s, from, a.cur.col, a.table)
+            if x >= left { terminal.set_cursor(mut g, min(gut + x - left, a.cols - 1), y, x - left <= wide) }
+        }
+    }
+    // A selected line end shows as one marked cell.
+    if sb > s.len() && to == s.len() {
+        let x = x_of(s, from, s.len(), a.table)
+        if x >= left && x - left < wide {
+            terminal.clear_rect(mut g, terminal.rect(gut + x - left, y, 1, 1), usual(terminal.ATTR_REVERSE))
+        }
+    }
+}
+
+/// The bar at the foot: a question, or where the cursor is.
+fn App.foot(a: App, mut g: terminal.Grid) {
+    terminal.clear_rect(mut g, terminal.rect(0, a.rows - 1, a.cols, 1), usual(terminal.ATTR_REVERSE))
+    if a.question() == "" { a.foot_place(mut g) } else { a.foot_question(mut g) }
+}
+
+fn App.foot_question(a: App, mut g: terminal.Grid) {
+    let y = a.rows - 1
+    let base = usual(terminal.ATTR_REVERSE)
+    let x = put(mut g, 1, y, less(a.cols, 2), a.question(), base)
+    if a.mode is .Each | .AskQuit | .AskDisk | .AskExists { terminal.hide_cursor(mut g); return }
+    let room = less(a.cols, x + 1)
+    // A long text runs out at the left, so that the cursor stays in view.
+    let from: u64 = 0
+    while wide_of(a.input[from..a.at]) + 1 > room && from < a.at { from = after(a.input, from) }
+    let e = terminal.put_str_range(mut g, x, y, room, a.input, from, a.input.len(), base)
+    terminal.set_cursor(mut g, min(x + wide_of(a.input[from..a.at]), a.cols - 1), y, true)
+    let n = a.note.len()
+    if n > 0 && e + n + 3 < a.cols { let _ = put(mut g, a.cols - n - 1, y, n, a.note, base) }
+}
+
+fn App.foot_place(a: App, mut g: terminal.Grid) {
+    let y = a.rows - 1
+    let base = usual(terminal.ATTR_REVERSE)
+    let name = if a.path == "" { "New text" } else { name_of(a.path) }
+    let mark = if a.doc.dirty() { " *" } else { "" }
+    let col = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {}) + 1
+    let n = a.lines_told()
+    let size = a.selected()
+    if size == "" { size = "${a.cur.line + 1}:$col  $n ${if n == 1 { "line" } else { "lines" }}" }
+    let place = "$size  F1 keys"
+    let e = put(mut g, 1, y, less(a.cols, 2), "$name$mark", usual(STRONG))
+    if a.note != "" { e = put(mut g, e + 2, y, less(a.cols, e + 3), a.note, if a.bad { ink(1, STRONG) } else { base }) }
+    if e + place.len() + 3 < a.cols { let _ = put(mut g, a.cols - place.len() - 1, y, place.len(), place, base) }
+}
+
+/// As many as fit under a title in a terminal of 24 rows.
+pub const KEYS: [(str, str); 22] = [
+    ("Ctrl S", "Save"),
+    ("Ctrl O", "Save under another name"),
+    ("Ctrl Q", "Leave"),
+    ("Ctrl Z  Y", "Undo, redo"),
+    ("Ctrl C  X  V", "Copy, cut, paste"),
+    ("Ctrl A", "Select all"),
+    ("Shift arrows", "Select, also with the mouse"),
+    ("Ctrl F", "Find"),
+    ("Ctrl N  P", "Next or previous match"),
+    ("Ctrl R", "Replace, all or one at a time"),
+    ("Ctrl B", "Go to the partner of a bracket"),
+    ("Ctrl G", "Go to a line"),
+    ("Alt arrows", "Go by words, move a line up or down"),
+    ("Ctrl D", "Double the line"),
+    ("Ctrl K", "Delete the line"),
+    ("Ctrl /", "Comment the line or take that away"),
+    ("Tab", "Indent, or the next cell of a table"),
+    ("Shift Tab", "Less indent, or the previous cell"),
+    ("Ctrl E", "Wrap long lines or let them run on"),
+    ("Ctrl J", "Lay out JSON and check it"),
+    ("Ctrl T", "CSV as a table or as text"),
+    ("Esc", "Close this"),
+]
+
+fn App.help(a: App, mut g: terminal.Grid) {
+    let w = min(a.cols, 58)
+    let h = min(a.rows, KEYS.len() + 2)
+    let x = (a.cols - w) / 2
+    let y = (a.rows - h) / 2
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, h), plain())
+    let box = usual(terminal.ATTR_REVERSE)
+    terminal.clear_rect(mut g, terminal.rect(x, y, w, 1), box)
+    terminal.clear_rect(mut g, terminal.rect(x, y + h - 1, w, 1), box)
+    let _ = put(mut g, x + 2, y, less(w, 4), "Keys", box)
+    for i in 0..less(h, 2) {
+        let (k, what) = KEYS[i]
+        let _ = put(mut g, x + 2, y + 1 + i, 15, k, usual(terminal.ATTR_BOLD))
+        let _ = put(mut g, x + 18, y + 1 + i, less(w, 20), what, plain())
+    }
+    terminal.hide_cursor(mut g)
+}

@@ -4,7 +4,10 @@ fn whole(d: Doc) -> str { d.whole() }
 fn at(line: u64, col: u64) -> Pos { Pos { line, col } }
 
 test "a file comes back byte for byte" {
-    for s in ["", "\n", "a", "a\n", "a\n\nb", "\n\n\n", "a\r\nb\r\n", "a\r\nb\n", "x\ry\n", "\u{FEFF}hi\n", "\u{FEFF}a\r\nb"] {
+    for s in [
+        "", "\n", "a", "a\n", "a\n\nb", "\n\n\n", "a\r\nb\r\n", "a\r\nb\n", "x\ry\n",
+        "\u{FEFF}hi\n", "\u{FEFF}a\r\nb",
+    ] {
         assert Doc.new(s.clone()).whole() == s
     }
 }
@@ -110,7 +113,11 @@ test "a search that knows the matches gives the same as one that does not" (seed
     assert hits.len() > 6
     for _ in 0..200 {
         r = (r * 1103515245 + 12345) % 2147483648
-        let line = if r % 2 == 0 { (r / 7) % d.lines } else { let h = hits[(r / 7) % hits.len()]; min(d.starts[h.chunk] + (r / 11) % d.chunks[h.chunk].n, d.lines - 1) }
+        let line = if r % 2 == 0 { (r / 7) % d.lines } else {
+            // Near a match, where the known list is used.
+            let k = hits[(r / 7) % hits.len()].chunk
+            min(d.starts[k] + (r / 11) % d.chunks[k].n, d.lines - 1)
+        }
         let p = at(line, min((r / 13) % 7, d.len_of(line)))
         assert d.find(p, "aa", hits) == d.find(p, "aa", [])
         assert d.find_back(p, "aa", hits) == d.find_back(p, "aa", [])

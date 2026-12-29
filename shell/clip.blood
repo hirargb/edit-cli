@@ -1,0 +1,37 @@
+/// The clipboard of the Mac, for the terminal version. The window asks the system itself.
+namespace edit
+
+const PATIENCE_NS: u64 = 5_000_000_000
+
+/// The text of the clipboard, or nothing when macOS does not give it.
+pub fn clip_read() -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("/usr/bin/env")
+    cmd.args = ["LC_ALL=en_US.UTF-8", "pbpaste"]
+    cmd.timeout_ns = PATIENCE_NS
+    try { .Some(std.sys.Process.run(cmd)?.stdout.clone()) } catch {
+        std.sys.IoError { .. } => .None,
+        std.sys.Nonzero { .. } => .None,
+    }
+}
+
+/// Gives text to the clipboard, by way of a file in the user's own temporary folder. What went
+/// wrong comes back.
+pub fn clip_write(text: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let path = "$dir/edit-clip-${std.sys.Process.pid()}"
+    let there = try { std.os.replace_file_bytes_with_mode(path, text, .RenameOnly, 384)?; true } catch {
+        std.os.Errno { .. } => false
+    }
+    if !there { return .Some("The text did not reach the clipboard: $dir takes no file.") }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", "LC_ALL=en_US.UTF-8 pbcopy < \"$$1\"", "sh", path.clone()]
+    cmd.timeout_ns = PATIENCE_NS
+    let done = try { let _ = std.sys.Process.run(cmd)?; true } catch {
+        std.sys.IoError { .. } => false,
+        std.sys.Nonzero { .. } => false,
+    }
+    let gone = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+    // The text may be private, so a copy that stays behind is told.
+    if !gone { return .Some("A copy of the text stayed in $path") }
+    if done { .None } else { .Some("The clipboard of the Mac did not take it.") }
+}

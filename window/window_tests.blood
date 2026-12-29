@@ -1,6 +1,9 @@
 namespace edit
 
-fn part(c: u32) -> f64 { let x = c.to_f64() / 255.0; if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) } }
+fn part(c: u32) -> f64 {
+    let x = c.to_f64() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).pow(2.4) }
+}
 fn light_of(c: u32) -> f64 { 0.2126 * part((c >> 16) & 255) + 0.7152 * part((c >> 8) & 255) + 0.0722 * part(c & 255) }
 fn contrast(a: u32, b: u32) -> f64 {
     let x = light_of(a)
@@ -21,6 +24,9 @@ test "every text of the window is easy to read" {
         for g in [c[0], c[1], c[3], c[11]] { assert contrast(c[4], g) >= 4.5 }
         assert contrast(c[5], c[0]) >= 4.5 && contrast(c[5], c[1]) >= 4.5 && contrast(c[8], c[1]) >= 4.5
         assert contrast(c[9], c[0]) >= 3.0
+        // The line under a bracket and its partner, and the bracket on its ground.
+        assert contrast(c[9], c[11]) >= 3.0
+        for k in inks { assert contrast(k, c[11]) >= 3.0 }
     }
     assert contrast(0xFFFFFF, 0x1F5FD6) >= 4.5 && contrast(0xFFFFFF, 0x1A52BB) >= 4.5
 }
@@ -31,7 +37,8 @@ test "keys of the window reach the editor as its own" {
     assert key_of(.Char { ch: 'a' }, none) is .None
     assert key_of(.Char { ch: 's' }, cmd) == .Some(.Key { code: 's', mods: terminal.MOD_SUPER })
     assert key_of(.Char { ch: '=' }, cmd) == .Some(.Bigger { by: 1 })
-    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: KEY_LEFT, mods: terminal.MOD_SUPER | terminal.MOD_SHIFT })
+    let both = terminal.MOD_SUPER | terminal.MOD_SHIFT
+    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: KEY_LEFT, mods: both })
     assert key_of(.Tab, none) == .Some(.Key { code: KEY_TAB, mods: 0 })
 }
 
@@ -101,4 +108,23 @@ test "larger letters show fewer rows and the usual size comes back" {
     assert w.app.rows < rows && w.size == SIZE + 2.0
     let _ = w.take(.Bigger { by: 0 })
     assert w.app.rows == rows && w.size == SIZE
+}
+
+test "a guess at the colours is put right while nobody types" {
+    let t = "/* open\n"
+    for i in 0..60000 { t.push("let a = $i\n") }
+    let a = App.new(move t, "a.rs", "a.rs")
+    a.window = true
+    let w = Win { app: move a }
+    w.fit()
+    let _ = w.take(.Key { code: KEY_DOWN, mods: terminal.MOD_SUPER })
+    w.ready()
+    let line = w.app.top.line
+    assert w.app.colours.behind(line)
+    assert w.app.colours.near(w.app.doc, line).lex.state() is .Normal
+    let turns: u64 = 0
+    while w.app.colours.behind(line) && turns < 1000 { w.read_on(); turns += 1 }
+    w.ready()
+    assert turns < 1000 && !w.app.colours.behind(line)
+    assert w.app.colours.near(w.app.doc, line).lex.state() is .BlockComment { .. }
 }

@@ -1,0 +1,96 @@
+/// Replace: all matches at once, or one after the other with a question at each.
+namespace edit
+
+/// A round through the matches: how many there were, how many wait, and how many were replaced.
+@derive(Copy)
+pub struct Round { pub all: u64 = 0, pub left: u64 = 0, pub done: u64 = 0 }
+
+/// Puts `with` in the place of the first `most` matches of `q`, and counts them.
+fn swapped(text: str, q: str, with: str, most: u64) -> (str, u64) {
+    let any = any_case(q)
+    let out = ""
+    let at: u64 = 0
+    let n: u64 = 0
+    while n < most {
+        let .Some(p) = find_in(text, at, text.len(), q, any) else { break }
+        out.push(text[at..p])
+        out.push(with)
+        at = p + q.len()
+        n += 1
+    }
+    out.push(text[at..text.len()])
+    (out, n)
+}
+
+fn App.replace_all(mut a: App) {
+    let all = a.doc.text(Pos {}, a.doc.end())
+    let (out, n) = swapped(all, a.from, a.input, all.len() + 1)
+    if n == 0 { a.say("No match", true); return }
+    a.set_all(out)
+    a.say("$n replaced. ${a.ctrl_name()} Z takes it back.", false)
+}
+
+/// Starts at the first match after the cursor and goes round the end, so each one comes once.
+fn App.replace_each(mut a: App) {
+    let n = a.doc.hits(a.from, MOST).len()
+    a.mode = .Edit
+    a.mark = .None
+    if n == 0 { a.say("No match", true); return }
+    a.query = a.from.clone()
+    a.round = Round { all: n, left: n }
+    a.mode = .Each
+    a.note = ""
+    a.next_match()
+}
+
+/// Selects the next match that waits for an answer, or ends the round.
+fn App.next_match(mut a: App) {
+    if a.round.left == 0 { a.end_round(); return }
+    let none: Vec<Hit> = []
+    let hit = a.doc.find(a.cur, a.query, none)
+    if hit is .None { hit = a.doc.find(Pos {}, a.query, none) }
+    let .Some(p) = hit else { a.end_round(); return }
+    a.go(p, false)
+    a.mark = .Some(p)
+    a.cur = Pos { line: p.line, col: p.col + a.query.len() }
+    a.follow()
+}
+
+fn App.end_round(mut a: App) {
+    a.mode = .Edit
+    a.mark = .None
+    a.query = ""
+    let r = a.round
+    a.say("${r.done} of ${r.all} replaced${if r.done > 0 { ". ${a.ctrl_name()} Z takes it back." } else { "" }}", false)
+    a.follow()
+}
+
+/// The answer to one match. Cmd and Ctrl ask for something else, so they never replace.
+fn App.answer_each(mut a: App, code: u32, mods: u8) {
+    let c = small(code)
+    if mods & CTRL != 0 { if c == 'q' || c == 'w' || c == 'c' { a.end_round() }; return }
+    match c {
+        'y' | KEY_ENTER => {
+            a.insert(a.input.clone(), .Other)
+            a.round.done += 1
+            a.round.left -= 1
+            a.next_match()
+        },
+        'n' => { a.round.left -= 1; a.mark = .None; a.next_match() },
+        'a' => a.replace_rest(),
+        KEY_ESCAPE => a.end_round(),
+        _ => (),
+    }
+}
+
+/// Replaces every match that waits, as one change: those from here to the end, then those from the start.
+fn App.replace_rest(mut a: App) {
+    let .Some(r) = a.range() else { a.end_round(); return }
+    let (x, _) = r
+    let (low, n) = swapped(a.doc.text(x, a.doc.end()), a.query, a.input, a.round.left)
+    let (high, m) = swapped(a.doc.text(Pos {}, x), a.query, a.input, a.round.left - n)
+    a.set_all("$high$low")
+    a.round.done += n + m
+    a.round.left = 0
+    a.end_round()
+}

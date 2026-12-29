@@ -1,0 +1,205 @@
+/// What stands round the text: the strip at the top, the bar, the foot, and their buttons.
+namespace edit
+
+fn label(mut v: ui.View<Said>, key: str, text: str, color: ui.Color, size: f32, strong: bool) {
+    let face = if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    let font = ui.Font { size_pt: size, face, explicit_face: true }
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font }))
+}
+
+/// A row of its own colour that cuts off what does not fit.
+fn band(mut v: ui.View<Said>, c: Skin, high: f32, side: f32, gap: f32) -> ui.Box {
+    let style = v.style(ui.Style { bg: .Some(c.panel), pad: ui.Insets.xy(side, 0.0), clip_children: true })
+    ui.Box { h: .Fixed { pt: high }, align: .Center, gap, style }
+}
+
+fn rule(mut v: ui.View<Said>, name: str, c: Skin) {
+    v.rect(name, ui.Box { h: .Fixed { pt: 1.0 }, style: v.style(ui.Style { bg: .Some(c.line) }) })
+}
+
+/// A button that does what a key does.
+fn key(mut v: ui.View<Said>, name: str, text: str, c: Skin, strong: bool, code: u32, mods: u8) {
+    v.button_styled(name, text, v.style(ui.Style {
+        pad: ui.Insets.xy(10.0, 5.0)
+        radius: 6.0
+        bg: .Some(if strong { rgb(0x1F5FD6) } else { c.panel })
+        hover_bg: .Some(if strong { rgb(0x1A52BB) } else { c.hover })
+        color: .Some(if strong { rgb(0xFFFFFF) } else { c.text })
+        border_w: if strong { 0.0 } else { 1.0 }
+        border: .Some(c.line)
+        font: ui.Font { size_pt: 12.0 }
+    }), .Key { code, mods })
+}
+
+/// A word in the foot that can be pressed.
+fn word(mut v: ui.View<Said>, name: str, text: str, c: Skin, code: u32) {
+    v.button_styled(name, text, v.style(ui.Style {
+        pad: ui.Insets.xy(7.0, 3.0)
+        radius: 5.0
+        bg: .Some(c.panel)
+        hover_bg: .Some(c.hover)
+        color: .Some(c.text)
+        font: ui.Font { size_pt: 11.5 }
+    }), .Key { code, mods: if code == KEY_F1 { 0 } else { terminal.MOD_SUPER } })
+}
+
+/// What the bar asks for, and the word on the button that takes the answer.
+fn bar_words(mode: Mode) -> (str, str) {
+    match mode {
+        .Find => ("Find", "Next"),
+        .From => ("Replace", "Next"),
+        .To => ("With", "Replace all"),
+        .Each => ("", "Replace"),
+        .Line => ("Line", "Go"),
+        .Name => ("Save as", "Save"),
+        _ => ("Open", "Open"),
+    }
+}
+
+/// The bar above the text: what is asked, the field, and its buttons.
+fn Win.bar(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let a = w.app
+    let (name, go) = bar_words(a.mode)
+    v.row("bar", band(mut v, c, BAR, 12.0, 8.0)) { mut v =>
+        if a.mode is .Each { w.each(mut v, c); return }
+        label(mut v, "ask", name, c.quiet, 12.0, false)
+        w.field(mut v, c)
+        if a.note != "" { label(mut v, "note", a.note, if a.bad { c.bad } else { c.quiet }, 12.0, false) }
+        if a.mode is .Find {
+            key(mut v, "back", "Previous", c, false, KEY_UP, 0)
+            key(mut v, "on", "Next", c, false, KEY_DOWN, 0)
+        } else {
+            if a.mode is .To { key(mut v, "each", "One at a time", c, false, KEY_TAB, 0) }
+            key(mut v, "go", go, c, true, KEY_ENTER, 0)
+        }
+        key(mut v, "shut", "Close", c, false, KEY_ESCAPE, 0)
+    }
+    rule(mut v, "bar-line", c)
+}
+
+/// The question at each match of a round, and its answers.
+fn Win.each(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let r = w.app.round
+    let what = "Replace match ${grouped(r.all - r.left + 1)} of ${grouped(r.all)} with"
+    label(mut v, "ask", what, c.quiet, 12.0, false)
+    v.row("with", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let none = w.app.input == ""
+        let text = if none { "nothing" } else { w.app.input }
+        label(mut v, "text", text, if none { c.quiet } else { c.text }, 12.0, false)
+    }
+    key(mut v, "skip", "Skip", c, false, 'n', 0)
+    key(mut v, "rest", "All the rest", c, false, 'a', 0)
+    key(mut v, "go", "Replace", c, true, 'y', 0)
+    key(mut v, "shut", "Stop", c, false, KEY_ESCAPE, 0)
+}
+
+/// The field of the bar, with its own cursor.
+fn Win.field(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let a = w.app
+    let edge = v.style(ui.Style {
+        bg: .Some(c.ground)
+        radius: 6.0
+        border_w: 1.0
+        border: .Some(c.mark)
+        clip_children: true
+    })
+    v.stack("field", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, style: edge }) { mut v =>
+        v.describe(0u8, a.input)
+        let wide = v.measure_text("0000000000", mono(SIZE)) / 10.0
+        let at = ui.tokens.str_width_with(a.input[0..a.at], .Unicode).to_f32() * wide
+        // A long text runs out at the left, so that the cursor stays in view.
+        let most = w.w * 0.42
+        let x = 9.0 - if at > most { at - most } else { 0.0 }
+        if a.all { fill(mut v, x, 4.0, at, 20.0, c.pick, 0.0) }
+        write(mut v, a.input, x, 4.0, a.input.len().to_f32() * wide + 20.0, 20.0, SIZE, c.text)
+        if w.compose != "" { write(mut v, w.compose, x + at, 4.0, 400.0, 20.0, SIZE, c.mark) }
+        else if w.blinks_on() { fill(mut v, x + at - 1.0, 5.0, 2.0, 18.0, c.mark, 1.0) }
+    }
+}
+
+fn lang_name(s: str) -> str {
+    match s {
+        "blood" => "Blood",
+        "c" | "h" => "C",
+        "cpp" | "cc" | "hpp" => "C++",
+        "css" => "CSS",
+        "go" => "Go",
+        "html" => "HTML",
+        "java" => "Java",
+        "js" | "mjs" | "cjs" | "jsx" => "JavaScript",
+        "py" => "Python",
+        "rb" => "Ruby",
+        "rs" => "Rust",
+        "sh" | "bash" | "zsh" => "Shell",
+        "sql" => "SQL",
+        "swift" => "Swift",
+        "toml" => "TOML",
+        "ts" | "tsx" => "TypeScript",
+        "yaml" | "yml" => "YAML",
+        _ => s.clone(),
+    }
+}
+
+fn kind_name(a: App) -> str {
+    match a.kind {
+        .Code => if a.colours.lang == "" { "Code" } else { lang_name(a.colours.lang) },
+        .Json => "JSON",
+        .Markdown => "Markdown",
+        .Csv => if a.table.cut != 0 { "Table" } else { "Text" },
+        _ => "Text",
+    }
+}
+
+fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let a = w.app
+    let n = a.lines_told()
+    let col = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {}) + 1
+    // While the bar is open, the bar shows the note.
+    let note = if w.asks() { "" } else { a.note }
+    rule(mut v, "foot-line", c)
+    v.row("foot", band(mut v, c, FOOT - 1.0, 10.0, 6.0)) { mut v =>
+        v.row("said", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            label(mut v, "note", note, if a.bad { c.bad } else { c.quiet }, 11.5, false)
+        }
+        let size = a.selected()
+        let whole = size == ""
+        let place = if whole { "Line ${grouped(a.cur.line + 1)}, column ${grouped(col)}" } else { size }
+        label(mut v, "place", place, c.quiet, 11.5, false)
+        if whole && w.w > 560.0 {
+            label(mut v, "lines", "${grouped(n)} ${if n == 1 { "line" } else { "lines" }}", c.quiet, 11.5, false)
+        }
+        if w.w > 680.0 { label(mut v, "kind", kind_name(a), c.quiet, 11.5, false) }
+        let table = a.table.cut != 0
+        if a.kind is .Json { word(mut v, "format", "Lay out", c, 'j') }
+        if a.kind is .Csv { word(mut v, "table", if table { "Show as text" } else { "Show as table" }, c, 't') }
+        if !table { word(mut v, "wrap", if a.wrap { "Wrap on" } else { "Wrap off" }, c, 'e') }
+        word(mut v, "keys", "Keys", c, KEY_F1)
+    }
+}
+
+pub fn Win.draw(w: Win, mut v: ui.View<Said>) {
+    let c = skin(w.light)
+    v.stack("root", ui.Box { w: .Fixed { pt: w.w }, h: .Fixed { pt: w.h } }) { mut v =>
+        let ground = v.style(ui.Style { bg: .Some(c.ground) })
+        v.col("main", ui.Box { h: .Fill, style: ground }) { mut v => w.whole(mut v, c) }
+        if w.sheet() {
+            w.over(mut v, c)
+            v.on_input { move e => hear(move e, !(w.hold is .None)) }
+        }
+    }
+}
+
+fn Win.whole(w: Win, mut v: ui.View<Said>, c: Skin) {
+    // The strip under the three buttons of the window, with the name of the file.
+    v.row("top", ui.Box { justify: .Center, ..band(mut v, c, TOP, 80.0, 6.0) }) { mut v =>
+        label(mut v, "name", if w.app.path == "" { "New text" } else { name_of(w.app.path) }, c.text, 12.5, true)
+        if w.app.doc.dirty() { label(mut v, "state", "not saved", c.quiet, 11.5, false) }
+    }
+    rule(mut v, "top-line", c)
+    if w.asks() { w.bar(mut v, c) }
+    let high = w.room() - if w.asks() { 1.0 } else { 0.0 }
+    let ground = v.style(ui.Style { bg: .Some(c.ground), clip_children: true })
+    v.col("text", ui.Box { h: .Fixed { pt: high }, style: ground }) { mut v => w.text(mut v, c) }
+    v.on_input { move e => hear(move e, !(w.hold is .None)) }
+    w.foot(mut v, c)
+}

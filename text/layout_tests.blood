@@ -41,7 +41,10 @@ test "plain text wraps the same with and without the quick way" (seed: u64) {
     let slow: Vec<u64> = []
     for wide in 1..30 {
         let s = ""
-        for _ in 0..r % 120 { r = (r * 1103515245 + 12345) % 2147483648; s.push(if (r / 9) % 5 == 0 { " " } else { "a" }) }
+        for _ in 0..r % 120 {
+            r = (r * 1103515245 + 12345) % 2147483648
+            s.push(if (r / 9) % 5 == 0 { " " } else { "a" })
+        }
         r = (r * 1103515245 + 12345) % 2147483648
         rows_of(s, wide, mut quick)
         slow.clear()
@@ -56,7 +59,10 @@ test "the quick way agrees with counting" (seed: u64) {
     let s = ""
     let r = seed * 97 + 5
     let many = 3 + seed % 3
-    for i in 0..60 { r = (r * 1103515245 + 12345) % 2147483648; s.push(if i < 20 { "a" } else { parts[(r / 9) % (many + 1)] }) }
+    for i in 0..60 {
+        r = (r * 1103515245 + 12345) % 2147483648
+        s.push(if i < 20 { "a" } else { parts[(r / 9) % (many + 1)] })
+    }
     let none = Table {}
     let w = Walk { at: 0 }
     while w.at < s.len() {
@@ -70,7 +76,11 @@ test "the quick way agrees with counting" (seed: u64) {
         seen(s, 0, s.len(), left, left + 12, none, mut a)
         b.clear()
         let v = Walk { at: 0 }
-        while v.at < s.len() { let g = v.next(s, none); if g.x >= left + 12 { break }; if g.x + g.w > left { b.push(g) } }
+        while v.at < s.len() {
+            let g = v.next(s, none)
+            if g.x >= left + 12 { break }
+            if g.x + g.w > left { b.push(g) }
+        }
         assert a == b
     }
 }

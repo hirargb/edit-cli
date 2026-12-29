@@ -1,0 +1,118 @@
+/// The editor without a terminal and without a disk: what each key does to the text, the
+/// cursor and the view. What it needs from outside it asks for with an `Act`.
+namespace edit
+
+pub enum Act { None, Quit, Save { path: str, sure: bool }, Open { path: str }, Copy, Paste, Check }
+
+@derive(Copy, Eq)
+pub enum Mode { Edit, Find, From, To, Each, Line, Name, Open, Help, AskQuit, AskDisk, AskExists }
+
+/// What the last change was, so that typing is taken back a word at a time.
+@derive(Copy, Eq)
+pub enum Last { Other, Type, Space, Erase }
+
+pub struct App {
+    pub doc: Doc
+    pub colours: Colours
+    pub table: Table = Table {}
+    pub kind: Kind
+    /// The path to save to, empty for a text without a name yet.
+    pub path: str
+    /// The first save asks for a name: a document gives its text only, and an old encoding changes.
+    pub ask_name: bool = false
+    pub cur: Pos = Pos {}
+    pub mark: Option<Pos> = .None
+    /// The column that up and down keep to.
+    pub goal: Option<u64> = .None
+    /// The first row that is seen: a line and a row of it.
+    pub top: Pos = Pos {}
+    pub left: u64 = 0
+    pub wrap: bool = false
+    pub cols: u64 = 80
+    pub rows: u64 = 24
+    pub mode: Mode = Mode.Edit
+    pub input: str = ""
+    /// The cursor in the text that the bar asks for.
+    pub at: u64 = 0
+    /// In a window of its own, where Cmd O opens another file and Cmd takes the place of Ctrl.
+    pub window: bool = false
+    /// The window closes as soon as the text is saved.
+    pub leaving: bool = false
+    /// All of the text in the bar is selected.
+    pub all: bool = false
+    pub query: str = ""
+    pub from: str = ""
+    pub note: str = ""
+    pub bad: bool = false
+    pub clip: str = ""
+    pub last: Last = Last.Other
+    pub indent: u64 = 4
+    pub tabs: bool = false
+    pub comment: str = ""
+    /// How many ends of pairs stand right after the cursor because the editor put them there, and in which line.
+    pub owed: u64 = 0
+    pub owed_at: u64 = 0
+    pub round: Round = Round {}
+    pub known: Known = Known {}
+    pub click: Pos = Pos {}
+    pub click_ns: u64 = 0
+    pub home: Pos = Pos {}
+    /// All matches of `hits_of` at revision `hits_rev`, so that the next one is not counted again.
+    pub hits: Vec<Hit> = []
+    pub hits_of: str = ""
+    pub hits_rev: u64 = 0
+}
+
+pub fn App.new(move text: str, path: str, name: str) -> App {
+    let (kind, lang) = kind_of(name_of(name))
+    let d = Doc.new(move text)
+    let comment = comment_of(name, kind).clone()
+    let a = App { doc: move d, colours: Colours.new(kind, lang), kind, path: path.clone(), comment }
+    a.wrap = kind is .Text | .Markdown | .Document
+    if kind is .Csv {
+        a.table.cut = if name.ends_with(".tsv") || name.ends_with(".tab") { '\t' } else { sniff(a.doc.line(0)) }
+        a.measure()
+    }
+    a.learn_indent(lang)
+    a
+}
+
+/// The text goes on under another name, so its kind may be another too.
+pub fn App.renamed(mut a: App, path: str) {
+    a.path = path.clone()
+    let (kind, lang) = kind_of(name_of(path))
+    a.kind = kind
+    a.colours = Colours.new(kind, lang)
+    a.comment = comment_of(path, kind).clone()
+    if !(kind is .Csv) { a.table = Table {} }
+}
+
+fn App.measure(mut a: App) {
+    a.table.widths.clear()
+    for i in 0..min(a.doc.lines, 1000) { widen(mut a.table, a.doc.line(i), 40, .None) }
+}
+
+/// Takes the indent that the file has already.
+fn App.learn_indent(mut a: App, lang: str) {
+    a.indent = match lang {
+        "json" | "js" | "ts" | "tsx" | "jsx" | "html" | "css" | "yaml" | "yml" | "markdown" | "rb" => 2
+        _ => 4
+    }
+    if lang == "go" || std.text.ascii_lower_str(a.path).ends_with("makefile") { a.tabs = true }
+    for i in 0..min(a.doc.lines, 2000) {
+        let s = a.doc.line(i)
+        if s.len() == 0 { continue }
+        if s.byte(0) == '\t' { a.tabs = true; return }
+        let n = lead(s)
+        if n >= 2 && n <= 8 && n < s.len() && s.byte(n) != '*' { a.tabs = false; a.indent = n; return }
+    }
+}
+
+/// How many blanks a line starts with.
+fn lead(s: str) -> u64 {
+    let n: u64 = 0
+    while n < s.len() && blank(s.byte(n)) { n += 1 }
+    n
+}
+
+pub fn App.say(mut a: App, text: str, bad: bool) { a.note = text.clone(); a.bad = bad }

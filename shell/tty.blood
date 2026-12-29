@@ -1,0 +1,118 @@
+/// The editor in the terminal: draw, wait for keys, act.
+namespace edit
+
+/// Runs the editor until the person leaves it, and gives the status for the shell.
+fn in_terminal(move a: App, move seen: Seen) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals,
+    terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+} {
+    let h = terminal.Host.open()
+    if !h.is_tty() {
+        let _ = terminal.Host.close(move h)
+        wrong("it needs a terminal.")
+        return 1
+    }
+    // Without this a closed window ends the program before it can keep the unsaved text.
+    let hup: Option<std.sys.SignalWatcher> = try { .Some(std.sys.Signals.open([std.sys.Signal.Hup])?) } catch {
+        std.sys.IoError { .. } => .None
+    }
+    let end = work(mut h, mut a, mut seen)
+    if move hup is .Some(w) { std.sys.Signals.close(move w) ?? () }
+    let _ = terminal.Host.close(move h)
+    let .Some(kept) = end else { return 0 }
+    wrong("the terminal closed. The unsaved text is in $kept")
+    1
+}
+
+fn App.sized(mut a: App, u: terminal.Screen) {
+    a.cols = max(1, u.grid.cols)
+    a.rows = max(2, u.grid.rows)
+}
+
+/// The loop. When the terminal goes away with unsaved text, the text is kept in a file beside
+/// the real one, and its path comes back.
+fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+} {
+    let size = h.size()
+    let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
+    u.keys.options.streaming_paste = true
+    let b = Brush {}
+    let rev: u64 = 0
+    let paste: Vec<u8> = []
+    let buf: [u8; 65536] = [0; 65536]
+    a.sized(u)
+    a.follow()
+    let fresh = true
+    let _ = h.set_cursor_shape(.Bar)
+    loop {
+        if fresh || u.dirty {
+            rev += 1
+            terminal.clear(mut u.grid)
+            a.draw(mut u.grid, mut b)
+        }
+        fresh = false
+        let n = u.present(rev)
+        if !h.show(mut u, n) { return rescue(a) }
+        // Colours of the part above the view are read while nobody types.
+        let more = a.colours.fill(a.doc, a.top.line)
+        let due = if more { std.perf.now_ns() + 1 } else { 0 }
+        let wait = u.wait_deadline(due)
+        h.sync_input_deadline(u.esc_due)
+        let got = h.read(wait, mut buf)
+        if got < 0 { return rescue(a) }
+        if due != 0 && !more { fresh = true }
+        u.keys_from_host(h)
+        loop {
+            let ev = u.read_event(buf[0..got.to_u64()])
+            if ev is .None { break }
+            let .Some(act) = a.hear(ev, u, mut paste) else { continue }
+            fresh = true
+            if act is .Quit { return .None }
+            a.act(act, mut seen)
+        }
+    }
+    .None
+}
+
+/// What an event of the terminal asks for, or nothing when it does not matter to the editor.
+fn App.hear(mut a: App, ev: terminal.Event, u: terminal.Screen, mut paste: Vec<u8>) -> Option<Act> {
+    match ev {
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return .None }
+            return .Some(a.key(code, mods))
+        },
+        .Mouse { kind, button, col, row, mods, .. } => {
+            if kind == terminal.MOUSE_MOVE || kind == terminal.MOUSE_RELEASE { return .None }
+            a.mouse(kind, button, col.to_u64(), row.to_u64(), mods, std.perf.now_ns())
+        },
+        .Paste { span } => {
+            // A large paste comes in parts.
+            let f = u.keys.paste_flags
+            let from = span.off.to_u64()
+            if f & terminal.PASTE_START != 0 { paste.clear() }
+            paste.append_copy(u.rx.view_of()[from..from + span.len.to_u64()].to_vec())
+            if f & terminal.PASTE_END == 0 { return .None }
+            a.paste(std.text.from_utf8_lossy(paste))
+            paste.clear()
+        },
+        .Resize { .. } => { a.sized(u); a.top.col = 0; a.follow() },
+        .Focus { gained } => if gained { return .Some(.Check) },
+        _ => return .None,
+    }
+    .Some(.None)
+}
+
+/// Does what the editor cannot do by itself.
+fn App.act(mut a: App, act: Act, mut seen: Seen) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+    match act {
+        .None | .Quit | .Open { .. } => (),
+        .Copy => if clip_write(a.clip) is .Some(why) { a.say(why, true) },
+        .Paste => {
+            let t = clip_read() ?? ""
+            a.paste(if t == "" { a.clip.clone() } else { t })
+        },
+        .Save { path, sure } => save(mut a, path, sure, mut seen),
+        .Check => check(mut a, mut seen),
+    }
+}

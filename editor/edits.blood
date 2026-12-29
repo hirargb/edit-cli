@@ -1,0 +1,116 @@
+/// Changes to the text: typing, paste, Return, erasing, undo and the clipboard.
+namespace edit
+
+fn App.put(mut a: App, from: Pos, to: Pos, text: str, last: Last) {
+    let glue = !(last is .Other) && a.last == last && a.mark is .None
+    if !glue { a.doc.group += 1 }
+    let was = a.cur
+    a.colours.cut(from.line)
+    a.cur = a.doc.replace(from, to, text, was, glue)
+    a.mark = .None
+    a.goal = .None
+    a.last = last
+    if last is .Other { a.owed = 0 }
+}
+
+/// A letter that was typed.
+fn App.letter(mut a: App, code: u32) {
+    if a.pair(code) { return }
+    let t = ""
+    t.push_scalar(code)
+    a.insert(t, if code == ' ' { .Space } else { .Type })
+}
+
+/// Puts text in the place of the selection, or at the cursor.
+pub fn App.insert(mut a: App, text: str, last: Last) {
+    let (x, y) = a.range() ?? (a.cur, a.cur)
+    a.put(x, y, text, if x == y { last } else { .Other })
+    if x != y { a.last = last }
+}
+
+/// A paste comes with the line ends of its source.
+pub fn App.paste(mut a: App, text: str) {
+    let t = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
+    if t.contains("\0") { t = t.replace("\0", "") }
+    if a.mode is .Find | .From | .To | .Line | .Name | .Open {
+        let n = std.bytes.find_byte(t, 0, t.len(), '\n')
+        let at = a.at
+        a.bar_put(if a.all { 0 } else { at }, at, t[0..n])
+        a.all = false
+        return
+    }
+    if !(a.mode is .Edit) || t.len() == 0 { return }
+    a.insert(t, .Other)
+    a.last = .Other
+    a.follow()
+}
+
+fn App.enter(mut a: App) {
+    let s = a.doc.line(a.cur.line)
+    let n = min(lead(s), a.cur.col)
+    let t = "\n${s[0..n]}"
+    if a.kind is .Code | .Json && a.cur.col > 0 {
+        let c = s.byte(a.cur.col - 1)
+        if c == '{' || c == '[' || c == '(' || c == ':' {
+            let next: u8 = if a.cur.col < s.len() { s.byte(a.cur.col) } else { 0 }
+            let shut = next == '}' || next == ']' || next == ')'
+            let deep = "$t${a.step(0)}"
+            if shut && a.range() is .None {
+                a.insert("$deep$t", .Other)
+                a.cur = Pos { line: a.cur.line - 1, col: deep.len() - 1 }
+                return
+            }
+            t = move deep
+        }
+    }
+    a.insert(t, .Other)
+}
+
+/// One indent, from column `x` on.
+fn App.step(a: App, x: u64) -> str { if a.tabs { "\t" } else { " ".repeat(a.indent - x % a.indent) } }
+
+/// Puts a whole new text in the place of the old one, as one change.
+pub fn App.set_all(mut a: App, text: str) {
+    let at = a.cur.line
+    a.put(Pos {}, a.doc.end(), text, .Other)
+    let line = min(at, a.doc.lines - 1)
+    a.cur = Pos { line, col: 0 }
+}
+
+/// Where Backspace goes: through blanks at the start of a line it takes a whole indent.
+fn App.back_to(a: App) -> Pos {
+    let s = a.doc.line(a.cur.line)
+    if a.cur.col > 0 && !a.tabs && a.table.cut == 0 && a.cur.col <= lead(s) && s.byte(a.cur.col - 1) == ' ' {
+        let n = (a.cur.col - 1) % a.indent + 1
+        let k = a.cur.col
+        while k > a.cur.col - n && s.byte(k - 1) == ' ' { k -= 1 }
+        return Pos { line: a.cur.line, col: k }
+    }
+    a.prev()
+}
+
+fn App.erase(mut a: App, to: Pos) {
+    if a.range() is .Some(r) { let (x, y) = r; a.put(x, y, "", .Other); return }
+    if to == a.cur { return }
+    let cur = a.cur
+    if to.before(cur) { a.put(to, cur, "", .Erase) } else { a.put(cur, to, "", .Erase) }
+}
+
+fn App.turn(mut a: App, back: bool) {
+    let to = if back { a.doc.undo_one() } else { a.doc.redo_one() }
+    let .Some(p) = to else { a.say(if back { "Nothing to take back" } else { "Nothing to do again" }, false); return }
+    a.colours.cut(a.doc.low)
+    a.go(p, false)
+}
+
+/// Copies the selection, or the whole line when nothing is selected.
+fn App.take(mut a: App, cut: bool) {
+    if a.range() is .Some(r) {
+        let (x, y) = r
+        a.clip = a.doc.text(x, y)
+        if cut { a.put(x, y, "", .Other) }
+    } else {
+        a.clip = "${a.doc.line(a.cur.line)}\n"
+        if cut { a.drop_lines() }
+    }
+}

@@ -1,0 +1,87 @@
+namespace edit
+
+test "a bracket finds its partner both ways, over lines and other brackets" {
+    let a = open("f(a[1], {\n  b: (2)\n})\n", "a.rs")
+    assert a.partner(at(0, 1), false) == .Some(at(2, 1))
+    assert a.partner(at(2, 1), false) == .Some(at(0, 1))
+    assert a.partner(at(0, 3), false) == .Some(at(0, 5))
+    assert a.partner(at(2, 0), false) == .Some(at(0, 8))
+    assert a.partner(at(1, 5), false) == .Some(at(1, 7))
+}
+
+test "brackets in quotes and remarks do not count" {
+    let a = open("f(\")\", 1) // )\n(\n", "a.rs")
+    assert a.partner(at(0, 1), false) == .Some(at(0, 8))
+    assert a.partner(at(0, 8), false) == .Some(at(0, 1))
+    assert a.partner(at(0, 3), false) is .None
+    assert a.partner(at(0, 13), false) is .None
+    assert a.partner(at(1, 0), false) is .None
+}
+
+test "the key goes to the partner and comes back, and with Shift it selects" {
+    let a = open("ab(cd)e", "a.rs")
+    a.cur = at(0, 2)
+    ctrl(mut a, 'b')
+    assert a.cur == at(0, 5) && a.range() is .None
+    ctrl(mut a, 'b')
+    assert a.cur == at(0, 2)
+    let _ = a.key('b', terminal.MOD_CTRL | terminal.MOD_SHIFT)
+    assert a.range() == .Some((at(0, 2), at(0, 5)))
+    a.go(at(0, 0), false)
+    ctrl(mut a, 'b')
+    assert a.cur == at(0, 0) && a.note == "No bracket next to the cursor"
+    let b = open("(", "a.rs")
+    ctrl(mut b, 'b')
+    assert b.note == "This bracket has no partner." && b.bad
+}
+
+test "a far partner is not shown, but the key goes there" {
+    let text = "{\n"
+    for i in 0..9000 { text.push("x($i)\n") }
+    text.push("}\n")
+    let a = open(text, "a.rs")
+    a.know()
+    assert a.known.pair is .None
+    ctrl(mut a, 'b')
+    assert a.cur == at(9001, 0)
+    ctrl(mut a, 'b')
+    assert a.cur == at(0, 0)
+}
+
+/// A slow and simple way, without colours, must agree in a text that has no quotes.
+test "partners agree with plain counting" (seed: u64) {
+    let signs: Vec<str> = ["(", ")", "[", "]", "{", "}", "a", " ", "\n"]
+    let r = seed * 7919 + 13
+    let text = ""
+    for _ in 0..600 { r = (r * 1103515245 + 12345) % 2147483648; text.push(signs[(r / 13) % signs.len()]) }
+    let a = open(text, "a.rs")
+    for i in 0..text.len() {
+        let sign = text.byte(i)
+        if partner_of(sign) == 0 { continue }
+        let on = sign == '(' || sign == '[' || sign == '{'
+        let depth: u64 = 0
+        let want: Option<Pos> = .None
+        let k = i
+        loop {
+            if text.byte(k) == sign { depth += 1 } else if text.byte(k) == partner_of(sign) { depth -= 1 }
+            if depth == 0 { want = .Some(place_of(text, k)); break }
+            if (on && k + 1 == text.len()) || (!on && k == 0) { break }
+            k = if on { k + 1 } else { k - 1 }
+        }
+        assert a.partner(place_of(text, i), false) == want
+    }
+}
+
+test "the pair is known where the cursor is, and goes with it" {
+    let a = open("f(x)\n", "a.rs")
+    a.cur = at(0, 1)
+    a.know()
+    assert a.known.pair == .Some((at(0, 1), at(0, 3)))
+    hit(mut a, KEY_HOME)
+    a.know()
+    assert a.known.pair is .None
+    // The bracket before the cursor counts too, as after typing it.
+    hit(mut a, KEY_END)
+    a.know()
+    assert a.known.pair == .Some((at(0, 3), at(0, 1)))
+}

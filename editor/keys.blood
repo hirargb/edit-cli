@@ -1,0 +1,101 @@
+/// What each key does.
+namespace edit
+
+// The numbers that `terminal` gives these keys; `app_tests` holds them against it.
+pub const KEY_LEFT: u32 = 57350
+pub const KEY_RIGHT: u32 = 57351
+pub const KEY_UP: u32 = 57352
+pub const KEY_DOWN: u32 = 57353
+pub const KEY_HOME: u32 = 57356
+pub const KEY_END: u32 = 57357
+pub const KEY_PAGE_UP: u32 = 57354
+pub const KEY_PAGE_DOWN: u32 = 57355
+pub const KEY_ENTER: u32 = 13
+pub const KEY_TAB: u32 = 9
+pub const KEY_BACKSPACE: u32 = 127
+pub const KEY_DELETE: u32 = 57349
+pub const KEY_ESCAPE: u32 = 27
+pub const KEY_F1: u32 = 57364
+pub const CTRL: u8 = terminal.MOD_CTRL | terminal.MOD_SUPER
+
+/// Private use of Unicode: keys without a letter have their numbers there.
+fn is_letter(code: u32) -> bool { code >= 32 && !(code >= 57344 && code < 63744) }
+fn small(code: u32) -> u32 { if code >= 'A' && code <= 'Z' { code + 32 } else { code } }
+
+pub fn App.key(mut a: App, code: u32, mods: u8) -> Act {
+    if a.mode is .Help { a.mode = .Edit; return .None }
+    if a.mode is .AskQuit | .AskDisk | .AskExists { return a.answer(code) }
+    if a.mode is .Each { a.answer_each(code, mods); return .None }
+    if !(a.mode is .Edit) { return a.bar(code, mods) }
+    a.note = ""
+    let act = if mods & CTRL != 0 { a.command(code, mods) } else { a.plain(code, mods); Act.None }
+    if a.mode is .Edit { a.follow() }
+    act
+}
+
+/// A key without Cmd or Ctrl.
+fn App.plain(mut a: App, code: u32, mods: u8) {
+    let keep = mods & terminal.MOD_SHIFT != 0
+    let alt = mods & terminal.MOD_ALT != 0
+    match code {
+        KEY_LEFT => if alt { a.go(a.word(false), keep) } else { a.step_left(keep) },
+        KEY_RIGHT => if alt { a.go(a.word(true), keep) } else { a.step_right(keep) },
+        KEY_UP => if alt { a.carry(false) } else { a.vertical(.Up, 1, keep) },
+        KEY_DOWN => if alt { a.carry(true) } else { a.vertical(.Down, 1, keep) },
+        KEY_PAGE_UP => a.vertical(.Up, max(1, a.high() - 1), keep),
+        KEY_PAGE_DOWN => a.vertical(.Down, max(1, a.high() - 1), keep),
+        KEY_HOME => a.go(a.home_of(), keep),
+        KEY_END => a.go(a.end_of(a.cur.line), keep),
+        KEY_ENTER => if a.table.cut != 0 { a.below() } else { a.enter() },
+        KEY_TAB => a.tab(keep),
+        KEY_BACKSPACE => if alt { a.erase(a.word(false)) } else if !a.erase_pair() { a.erase(a.back_to()) },
+        KEY_DELETE => { a.owed = 0; a.erase(if alt { a.word(true) } else { a.next() }) },
+        KEY_ESCAPE => { a.mark = .None; a.query = "" },
+        KEY_F1 => { a.mode = .Help },
+        _ => if alt && (code == 'b' || code == 'f') { a.go(a.word(code == 'f'), keep) }
+            else if !alt && is_letter(code) { a.letter(code) },
+    }
+}
+
+/// A key with Cmd or Ctrl.
+fn App.command(mut a: App, code: u32, mods: u8) -> Act {
+    let shift = mods & terminal.MOD_SHIFT != 0
+    let cmd = mods & terminal.MOD_SUPER != 0
+    match small(code) {
+        'o' => if a.window && !shift { a.ask_open() } else { a.open_bar(.Name, a.path.clone()) },
+        's' => return a.ask_save(shift),
+        'q' | 'w' => { if !a.doc.dirty() { return .Quit }; a.mode = .AskQuit },
+        'z' => a.turn(!shift),
+        'y' => a.turn(false),
+        'c' => { a.take(false); return .Copy },
+        'x' => { a.take(true); return .Copy },
+        'v' => return .Paste,
+        'a' => { a.mark = .Some(Pos {}); a.cur = a.doc.end(); a.last = .Other },
+        'f' => a.ask_find(),
+        'g' => if !(a.window && cmd && a.query != "") { a.open_bar(.Line, "") }
+            else if shift { a.step_back() }
+            else { a.look_on() },
+        'l' => a.open_bar(.Line, ""),
+        'r' => { let t = a.picked(); a.open_bar(.From, t) },
+        'b' => a.jump(shift),
+        'n' => a.look_on(),
+        'p' => a.step_back(),
+        't' => a.toggle_table(),
+        'e' => a.toggle_wrap(),
+        'j' => a.format(),
+        'd' => a.double(),
+        'k' => a.drop_lines(),
+        '/' | '_' | '7' => a.toggle_comment(),
+        KEY_LEFT => a.go(if cmd { a.home_of() } else { a.word(false) }, shift),
+        KEY_RIGHT => a.go(if cmd { a.end_of(a.cur.line) } else { a.word(true) }, shift),
+        KEY_HOME | KEY_UP => a.go(Pos {}, shift),
+        KEY_END | KEY_DOWN => a.go(a.doc.end(), shift),
+        KEY_BACKSPACE | 'h' => a.erase(if cmd { Pos { line: a.cur.line, col: 0 } } else { a.word(false) }),
+        KEY_DELETE => a.erase(a.word(true)),
+        _ => (),
+    }
+    .None
+}
+
+/// The name of the key that goes with a letter, for what the editor says.
+pub fn App.ctrl_name(a: App) -> str { if a.window { "Cmd" } else { "Ctrl" } }

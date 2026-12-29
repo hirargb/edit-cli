@@ -1,0 +1,120 @@
+/// The editor in a window: its own program, its loop, and the look of the Mac.
+namespace edit
+
+/// Starts this program again as a window that lives on without the terminal.
+fn apart(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env } {
+    // A bare name is looked up on the PATH again, as the shell did.
+    let .Some(raw) = std.os.argv0_bytes() else { return false }
+    let cmd = std.sys.command(std.text.from_utf8_lossy(raw.view_of()))
+    cmd.args = ["--inside"]
+    for s in args { cmd.args.push(s.clone()) }
+    let how = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true,
+    }
+    let child = try { std.sys.spawn_io(cmd, how)? } catch { std.sys.IoError { .. } => return false }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => true,
+        .Err(std.sys.IoDetachError { child: left, .. }) => { std.sys.IoChild.abort(move left); false },
+    }
+}
+
+/// Whether the Mac shows light windows. It writes the word Dark into its settings for the other look.
+fn light() -> bool needs { std.sys.Fs, std.sys.Env } {
+    let settings = home("~/Library/Preferences/.GlobalPreferences.plist")
+    let b = try { std.sys.Fs.read(settings)? } catch { std.sys.IoError { .. } => return true }
+    find_in(b.view_of(), 0, b.len(), "Dark", false) is .None
+}
+
+/// A path with the home folder in the place of its `~`.
+fn home(path: str) -> str needs { std.sys.Env } {
+    if !path.starts_with("~/") { return path.clone() }
+    "${std.sys.Env.var("HOME") ?? "~"}/${path[2..path.len()]}"
+}
+
+fn looks(s: Win) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size.new(920.0, 680.0)
+            min: .Some(ui.app.Size.new(360.0, 200.0))
+            // This gives Cmd W to the program as a normal key.
+            tabbed: true
+        }
+        theme: if s.light { .Light } else { .Dark }
+    }
+}
+
+fn window(move a: App, seen: Seen) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost,
+} {
+    a.window = true
+    let w = Win { app: move a, seen, light: light() }
+    w.fit()
+    w.app.follow()
+    w.ready()
+    let r = ui.app.Runner.open<ui.app.Main, Said>()
+    defer r.close()
+    let first = true
+    loop {
+        let more = r.next(
+            mut w,
+            { s, mut sh => {
+                sh.window_with(ui.app.MAIN, s.title(), looks(s))
+                sh.on_close(.Close)
+                sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
+                if s.focused && s.blinks < BLINKS { sh.every("blink", std.time.millis(530), .Blink) }
+                if s.app.colours.behind(s.app.top.line) { sh.every("read", std.time.millis(15), .Read) }
+                if s.pulls() { sh.every("pull", std.time.millis(30), .Pull) }
+            } },
+            { _id, s, mut v => s.draw(mut v) },
+            { mut s, move m, mut cmds => {
+                let act = Act.None
+                match move m {
+                    .Blink => s.blinks += 1,
+                    .Read => s.read_on(),
+                    other => { act = s.take(move other); cmds.focus(spot()) },
+                }
+                if s.act(act) { cmds.quit() }
+                s.ready()
+            } },
+        )
+        if !more { break }
+        if first {
+            first = false
+            w.host = r.window_handle(ui.app.MAIN)
+            let _ = r.with_window(ui.app.MAIN) { mut sh =>
+                let _ = sh.set_cursor(.Text)
+                w.cw = sh.measure_text("0000000000", w.size, ui.FACE_MONO, "") / 10.0
+            }
+            w.fit()
+            w.app.follow()
+            r.invalidate_all()
+        }
+        let caret = w.caret()
+        let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ime_cursor(caret) }
+    }
+    0
+}
+
+/// Does what the editor cannot do by itself. Whether the window must close.
+fn Win.act(mut w: Win, act: Act) -> bool needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost,
+} {
+    match act {
+        .None => (),
+        .Quit => return true,
+        .Copy => if !ui.engine.host_clipboard_write(w.host, w.app.clip) {
+            w.app.say("The clipboard did not take it.", true)
+        },
+        .Paste => {
+            let t = ui.engine.host_clipboard_read(w.host) ?? w.app.clip.clone()
+            w.app.paste(t)
+        },
+        .Save { path, sure } => {
+            save(mut w.app, path, sure, mut w.seen)
+            return w.app.leaving && !w.app.doc.dirty()
+        },
+        .Check => { w.light = light(); check(mut w.app, mut w.seen) },
+        .Open { path } => if !apart([home(path)]) { w.app.say("It did not open.", true) },
+    }
+    false
+}

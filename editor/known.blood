@@ -1,0 +1,77 @@
+/// What is shown beside the text: the pair of brackets at the cursor and the size of the
+/// selection. Both are found once for each place of the cursor, not at each draw.
+namespace edit
+
+/// A selection of more bytes than this shows its lines only.
+const TALLY_BYTES: u64 = 1000000
+
+@derive(Copy, Eq)
+pub struct Tally { pub words: u64 = 0, pub letters: u64 = 0 }
+
+/// What the rest was found for: the cursor, the selection, the text, and how much of the colours was known.
+@derive(Copy, Eq)
+struct Moment { cur: Pos, mark: Option<Pos>, rev: u64, read: u64 }
+
+@derive(Copy)
+pub struct Known { of: Option<Moment> = .None, pub pair: Option<(Pos, Pos)> = .None, pub tally: Option<Tally> = .None }
+
+/// Finds again what has changed. Both draws call it first.
+pub fn App.know(mut a: App) {
+    let now = Moment { cur: a.cur, mark: a.mark, rev: a.doc.rev, read: a.colours.marks.len() }
+    if a.known.of == .Some(now) { return }
+    let k = Known { of: .Some(now) }
+    if a.range() is .Some(r) { let (x, y) = r; k.tally = a.tally(x, y) } else { k.pair = a.pair_at_cursor() }
+    a.known = k
+}
+
+fn App.pair_at_cursor(a: App) -> Option<(Pos, Pos)> {
+    let at = a.near_bracket()?
+    let to = a.partner(at, false)?
+    .Some((at, to))
+}
+
+/// Counts the words and letters between two places, or gives nothing when that takes too long.
+fn App.tally(a: App, x: Pos, y: Pos) -> Option<Tally> {
+    let t = Tally {}
+    let bytes: u64 = 0
+    for i in x.line..y.line + 1 {
+        let s = a.doc.line(i)
+        let from = if i == x.line { x.col } else { 0 }
+        let to = if i == y.line { y.col } else { s.len() }
+        bytes += to - from + 1
+        if bytes > TALLY_BYTES { return .None }
+        let out = true
+        for k in from..to {
+            let b = s.byte(k)
+            // The bytes after the first one of a letter all begin with the bits 10.
+            if b & 0xC0 != 0x80 { t.letters += 1 }
+            if blank(b) { out = true } else if out { out = false; t.words += 1 }
+        }
+        if i < y.line { t.letters += 1 }
+    }
+    .Some(t)
+}
+
+/// A number with a comma after each thousand.
+pub fn grouped(n: u64) -> str {
+    let s = "$n"
+    let t = ""
+    for i in 0..s.len() {
+        if i > 0 && (s.len() - i) % 3 == 0 { t.push(",") }
+        t.push(s[i..i + 1])
+    }
+    t
+}
+
+fn counted(n: u64, one: str) -> str { "${grouped(n)} $one${if n == 1 { "" } else { "s" }}" }
+
+/// The size of the selection in words, or an empty text when nothing is selected.
+pub fn App.selected(a: App) -> str {
+    if a.range() is .None { return "" }
+    // As for the keys that change lines: one is not in the selection when its first letter is not.
+    let (from, to) = a.lines_of()
+    let lines = to - from + 1
+    let .Some(t) = a.known.tally else { return "${counted(lines, "line")} selected" }
+    let rest = "${counted(t.words, "word")}, ${counted(t.letters, "character")} selected"
+    if lines == 1 { rest } else { "${counted(lines, "line")}, $rest" }
+}

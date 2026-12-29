@@ -35,6 +35,14 @@ class Run:
         return r
     def shot(self, name): return f"wait 120\nshot {SHOTS}/{self.name}-{name}.png" if SHOTS else "wait 1"
 
+def has_keyword(png):
+    """Whether a picture holds the violet that words of the language have, dark or light."""
+    bmp = png + ".bmp"
+    subprocess.run(["sips", "-s", "format", "bmp", png, "--out", bmp], check=True, capture_output=True)
+    b = open(bmp, "rb").read(); start = int.from_bytes(b[10:14], "little"); step = int.from_bytes(b[28:30], "little") // 8
+    seen = set(zip(b[start::step], b[start + 1::step], b[start + 2::step]))
+    return any(red > green + 40 and blue > green + 60 for blue, green, red in seen)
+
 def same(got, want): assert got == want, f"got {got[:300]!r}, wanted {want[:300]!r}"
 SAVE = "key 0 c s\nwait 80\n"
 OUT = SAVE + "key 0 c w\nwait 300"
@@ -210,6 +218,40 @@ def a_fault_far_down_is_told_in_the_window(t):
     until = time.time() + 15
     while time.time() < until and not os.path.exists(out): time.sleep(0.05)
     time.sleep(0.1); same(t.read("out.txt"), "X"); assert open(b, "rb").read() == was
+
+@test
+def closes_brackets_and_goes_to_their_partner(t):
+    f = t.file("a.rs", "")
+    # Return opens a block; Cmd B goes from the end of the block to its start.
+    t.go("type fn x() {\nkey 0 - enter\ntype say(\"hi\")\nkey 0 c down\n" + t.shot("pair") + "\nkey 0 c b\ntype /**/\n" + OUT, f)
+    same(t.read("a.rs"), 'fn x() /**/{\n    say("hi")\n}')
+
+@test
+def replaces_one_at_a_time(t):
+    f = t.file("a.txt", "cat 1\ncat 2\ncat 3\ncat 4\n")
+    t.go("key 0 c r\ntype cat\nkey 0 - enter\ntype cow\n" + t.shot("with") + "\nkey 0 - tab\nwait 60\ntype y\n" + t.shot("each") + "\ntype n\ntype a\n" + t.shot("done") + "\n" + OUT, f)
+    same(t.read("a.txt"), "cow 1\ncat 2\ncow 3\ncow 4\n")
+
+@test
+def shows_the_size_of_a_selection(t):
+    f = t.file("a.txt", "one two\nthree\n")
+    t.go("key 0 cs down\n" + t.shot("size") + "\nkey 0 c c\nkey 0 - right\nkey 0 c v\n" + OUT, f)
+    same(t.read("a.txt"), "one two\nthree\n" * 2)
+
+@test
+def colours_far_down_are_put_right(t):
+    f = t.file("a.rs", "/* open\n" + "let a = 1\n" * 60000)
+    # All of it is a remark, but the first guess after the jump sees code. Its words have a colour of their own.
+    p = t.file("right.png")
+    t.go(f"key 0 c down\nwait 1500\nshot {p}\ntype X\n" + OUT, f)
+    assert t.read("a.rs").endswith("let a = 1\nX")
+    assert not has_keyword(p), "words of the language in a remark"
+
+@test
+def colours_the_words_of_the_language(t):
+    f = t.file("a.rs", "let a = 1\n" * 30); p = t.file("code.png")
+    t.go(f"wait 200\nshot {p}\nkey 0 c w\nwait 200", f)
+    assert has_keyword(p), "no colour"
 
 def one(f):
     t = Run(f.__name__); t.note = ""

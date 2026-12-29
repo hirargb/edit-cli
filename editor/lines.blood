@@ -1,0 +1,113 @@
+/// Changes to whole lines: indent, comments, moving, doubling and deleting.
+namespace edit
+
+fn App.lines_of(a: App) -> (u64, u64) {
+    let .Some(r) = a.range() else { return (a.cur.line, a.cur.line) }
+    let (x, y) = r
+    // A selection that ends before the first letter of a line does not hold that line.
+    (x.line, if y.col == 0 && y.line > x.line { y.line - 1 } else { y.line })
+}
+
+/// Changes whole lines at once and keeps them selected.
+fn App.each_line(mut a: App, f: |str| -> str) {
+    let (x, y) = a.lines_of()
+    let had = !(a.range() is .None)
+    let out = ""
+    for i in x..y + 1 {
+        if i > x { out.push("\n") }
+        let s: str = a.doc.line(i).to_owned()
+        let done: str = f(s)
+        out.push(done)
+    }
+    let grew = out.len()
+    let col = a.cur.col
+    let old = a.doc.len_of(a.cur.line)
+    a.put(Pos { line: x, col: 0 }, Pos { line: y, col: a.doc.len_of(y) }, out, .Other)
+    if had {
+        a.mark = .Some(Pos { line: x, col: 0 })
+        a.cur = Pos { line: y, col: a.doc.len_of(y) }
+    } else {
+        let c = if grew >= old { col + (grew - old) } else { less(col, old - grew) }
+        a.cur = Pos { line: x, col: min(c, a.doc.len_of(x)) }
+    }
+}
+
+fn App.tab(mut a: App, back: bool) {
+    if a.table.cut != 0 { a.cell(back); return }
+    let (x, y) = a.lines_of()
+    if back {
+        let n = a.indent
+        a.each_line({ s =>
+            if s.len() > 0 && s.byte(0) == '\t' { s[1..s.len()].clone() } else {
+                let k: u64 = 0
+                while k < n && k < s.len() && s.byte(k) == ' ' { k += 1 }
+                s[k..s.len()].clone()
+            }
+        })
+    } else if y > x {
+        let one = a.step(0)
+        a.each_line({ s => if s.len() == 0 { "" } else { "$one$s" } })
+    } else {
+        let at = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {})
+        a.insert(a.step(at), .Other)
+    }
+}
+
+fn App.toggle_comment(mut a: App) {
+    if a.comment == "" { a.say("This kind of file has no line comments.", true); return }
+    let c = a.comment.clone()
+    let (x, y) = a.lines_of()
+    let all = true
+    let least: u64 = 1000
+    for i in x..y + 1 {
+        let s = a.doc.line(i)
+        let n = lead(s)
+        if n < s.len() { least = min(least, n); if !s[n..s.len()].starts_with(c) { all = false } }
+    }
+    a.each_line({ s =>
+        let n = lead(s)
+        if n >= s.len() { return s.clone() }
+        if all {
+            let k = n + c.len()
+            if k < s.len() && s.byte(k) == ' ' { k += 1 }
+            "${s[0..n]}${s[k..s.len()]}"
+        } else { "${s[0..least]}$c ${s[least..s.len()]}" }
+    })
+}
+
+/// Moves the lines of the selection by one line.
+fn App.carry(mut a: App, down: bool) {
+    let (x, y) = a.lines_of()
+    if (down && y + 1 >= a.doc.lines) || (!down && x == 0) { return }
+    let mark = a.mark
+    let cur = a.cur
+    let mine = a.doc.text(Pos { line: x, col: 0 }, Pos { line: y, col: a.doc.len_of(y) })
+    if down {
+        let other = a.doc.line(y + 1).clone()
+        a.put(Pos { line: x, col: 0 }, Pos { line: y + 1, col: other.len() }, "$other\n$mine", .Other)
+    } else {
+        let other = a.doc.line(x - 1).clone()
+        a.put(Pos { line: x - 1, col: 0 }, Pos { line: y, col: a.doc.len_of(y) }, "$mine\n$other", .Other)
+    }
+    a.cur = moved(cur, down)
+    if mark is .Some(m) { a.mark = .Some(moved(m, down)) }
+}
+
+fn moved(p: Pos, down: bool) -> Pos { Pos { line: if down { p.line + 1 } else { p.line - 1 }, col: p.col } }
+
+/// The lines of the selection once more, below themselves.
+fn App.double(mut a: App) {
+    let (x, y) = a.lines_of()
+    let end = a.end_of(y)
+    let t = a.doc.text(Pos { line: x, col: 0 }, end)
+    let col = a.cur.col
+    a.put(end, end, "\n$t", .Other)
+    a.cur.col = min(col, a.doc.len_of(a.cur.line))
+}
+
+fn App.drop_lines(mut a: App) {
+    let (x, y) = a.lines_of()
+    if y + 1 < a.doc.lines { a.put(Pos { line: x, col: 0 }, Pos { line: y + 1, col: 0 }, "", .Other) }
+    else if x > 0 { a.put(Pos { line: x - 1, col: a.doc.len_of(x - 1) }, a.doc.end(), "", .Other); a.cur.col = 0 }
+    else { a.put(Pos {}, a.doc.end(), "", .Other) }
+}

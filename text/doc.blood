@@ -1,0 +1,178 @@
+/// The text of a file, kept as chunks of lines so that a large file opens in one pass and an
+/// edit touches one chunk. A chunk points into a piece of text: piece 0 is the file as it was
+/// read, and each change adds a piece. So a change is undone by putting the old chunks back,
+/// and no text is copied for it.
+namespace edit
+
+/// A place in the text: a line, and a byte in that line.
+@derive(Copy, Eq, Show)
+pub struct Pos { pub line: u64 = 0, pub col: u64 = 0 }
+
+pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line && a.col < b.col) }
+
+/// `n` lines that lie one after the other in one piece, with `\n` between them and none after the last.
+/// `first` is the number of the first one, counted from the start of the piece.
+@derive(Copy, Eq)
+pub struct Chunk { pub piece: u64, pub from: u64, pub to: u64, pub n: u64, pub first: u64 }
+
+const CHUNK_LINES: u64 = 1024
+
+/// The start of every 16th line of a piece is kept, so that a line is found without reading what is before it.
+const STEP: u64 = 16
+
+pub struct Doc {
+    pub pieces: Vec<str> = []
+    /// For each piece, where its lines 16, 32, 48 and so on start.
+    pub marks: Vec<Vec<u64>> = []
+    pub chunks: Vec<Chunk> = []
+    /// The first line of each chunk.
+    pub starts: Vec<u64> = []
+    pub lines: u64 = 0
+    pub undo: Vec<Change> = []
+    pub redo: Vec<Change> = []
+    pub group: u64 = 1
+    /// Counts up with each change.
+    pub rev: u64 = 0
+    /// The revision that is on the disk.
+    pub saved: u64 = 0
+    /// How the file ends its lines, and whether it began with a byte order mark.
+    pub crlf: bool = false
+    pub bom: bool = false
+    /// The first line that the last undo or redo has changed.
+    pub low: u64 = 0
+}
+
+pub fn min(a: u64, b: u64) -> u64 { if a < b { a } else { b } }
+
+pub fn max(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
+
+pub fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// Splits a piece into chunks of lines, and gives the start of every 16th line.
+pub fn index(s: str, piece: u64) -> (Vec<Chunk>, Vec<u64>) {
+    let marks: Vec<u64> = []
+    let line: u64 = 0
+    let out: Vec<Chunk> = []
+    let b: [u8] = s
+    let to = b.len()
+    let start: u64 = 0
+    let n: u64 = 0
+    let at: u64 = 0
+    loop {
+        let p = std.bytes.find_byte(b, at, to, '\n')
+        n += 1
+        line += 1
+        if p >= to { out.push(Chunk { piece, from: start, to, n, first: line - n }); break }
+        if n == CHUNK_LINES { out.push(Chunk { piece, from: start, to: p, n, first: line - n }); start = p + 1; n = 0 }
+        at = p + 1
+        if line % STEP == 0 { marks.push(at) }
+    }
+    (out, marks)
+}
+
+/// Whether every line of the file ends with `\r\n`.
+fn all_crlf(s: str) -> bool {
+    let b: [u8] = s
+    let at: u64 = 0
+    let any = false
+    while at < b.len() {
+        let p = std.bytes.find_byte(b, at, b.len(), '\n')
+        if p >= b.len() { break }
+        if p == 0 || b[p - 1] != '\r' { return false }
+        any = true
+        at = p + 1
+    }
+    any
+}
+
+pub fn Doc.new(move text: str) -> Doc {
+    let d = Doc {}
+    let s = move text
+    if s.starts_with("\u{FEFF}") { d.bom = true; s = s[3..s.len()].clone() }
+    if all_crlf(s) { d.crlf = true; s = s.replace("\r\n", "\n") }
+    let (chunks, marks) = index(s, 0)
+    d.chunks = move chunks
+    d.marks.push(move marks)
+    d.pieces.push(move s)
+    d.recount(0)
+    d
+}
+
+fn Doc.recount(mut d: Doc, from: u64) {
+    d.starts.truncate(from)
+    let at: u64 = if from == 0 { 0 } else { d.starts[from - 1] + d.chunks[from - 1].n }
+    for i in from..d.chunks.len() { d.starts.push(at); at += d.chunks[i].n }
+    d.lines = at
+}
+
+/// The chunk that holds a line.
+fn Doc.chunk_of(d: Doc, line: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = d.starts.len()
+    while hi - lo > 1 {
+        let m = (lo + hi) / 2
+        if d.starts[m] <= line { lo = m } else { hi = m }
+    }
+    lo
+}
+
+/// Where the `k`th line of a chunk starts and ends in its piece.
+fn Doc.span_in(d: Doc, c: Chunk, k: u64) -> (u64, u64) {
+    let b: [u8] = d.pieces[c.piece]
+    let at = c.from
+    let left = k
+    let line = c.first + k
+    if line % STEP < k { at = d.marks[c.piece][line / STEP - 1]; left = line % STEP }
+    for _ in 0..left { at = std.bytes.find_byte(b, at, c.to, '\n') + 1 }
+    (at, std.bytes.find_byte(b, at, c.to, '\n'))
+}
+
+pub fn Doc.line(d: Doc, i: u64) -> view str {
+    let k = d.chunk_of(i)
+    let c = d.chunks[k]
+    let (a, b) = d.span_in(c, i - d.starts[k])
+    d.pieces[c.piece][a..b]
+}
+
+pub fn Doc.len_of(d: Doc, i: u64) -> u64 { d.line(i).len() }
+
+pub fn Doc.end(d: Doc) -> Pos { Pos { line: d.lines - 1, col: d.len_of(d.lines - 1) } }
+
+pub fn Doc.dirty(d: Doc) -> bool { d.rev != d.saved }
+
+/// The text between two places.
+pub fn Doc.text(d: Doc, a: Pos, b: Pos) -> str {
+    if a.line == b.line { return d.line(a.line)[a.col..b.col].clone() }
+    let out = ""
+    let first = d.line(a.line)
+    out.push(first[a.col..first.len()])
+    out.push("\n")
+    d.push_lines(mut out, a.line + 1, b.line)
+    out.push(d.line(b.line)[0..b.col])
+    out
+}
+
+/// Appends whole lines, each with its `\n`.
+fn Doc.push_lines(d: Doc, mut out: str, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        let k = d.chunk_of(i)
+        let c = d.chunks[k]
+        let skip = i - d.starts[k]
+        let n = min(c.n - skip, to - i)
+        let (a, _) = d.span_in(c, skip)
+        let (_, b) = if skip + n == c.n { (a, c.to) } else { d.span_in(c, skip + n - 1) }
+        out.push(d.pieces[c.piece][a..b])
+        out.push("\n")
+        i += n
+    }
+}
+
+/// The whole file, byte for byte as it goes to the disk.
+pub fn Doc.whole(d: Doc) -> str {
+    let out = if d.bom { "\u{FEFF}" } else { "" }
+    out.reserve(d.pieces[0].len() + 4096)
+    d.push_lines(mut out, 0, d.lines - 1)
+    out.push(d.line(d.lines - 1))
+    if d.crlf { out.replace("\n", "\r\n") } else { out }
+}

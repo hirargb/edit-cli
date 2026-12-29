@@ -5,12 +5,23 @@ namespace edit
 @derive(Copy, Eq)
 pub struct Seen { pub there: bool = false, pub len: u64 = 0, pub ns: i64 = 0, pub inode: u64 = 0 }
 
-pub struct Opened { pub text: str, pub path: str, pub name: str, pub ask_name: bool = false, pub note: str = "", pub seen: Seen = Seen {} }
+pub struct Opened {
+    pub text: str
+    /// Where a save goes.
+    pub path: str
+    /// The file that was read; its ending gives the kind.
+    pub name: str
+    pub ask_name: bool = false
+    pub note: str = ""
+    pub seen: Seen = Seen {}
+}
 
 pub struct Refused { pub why: str }
 
+fn seen_in(s: std.sys.Stat) -> Seen { Seen { there: true, len: s.len, ns: s.modified.ns, inode: s.inode } }
+
 pub fn seen_of(path: str) -> Seen needs { std.sys.Fs } {
-    try { let s = std.sys.Fs.lstat(path)?; Seen { there: true, len: s.len, ns: s.modified.ns, inode: s.inode } } catch { _ => Seen {} }
+    try { seen_in(std.sys.Fs.lstat(path)?) } catch { std.sys.IoError { .. } => Seen {} }
 }
 
 fn reason(e: std.sys.IoError) -> str {
@@ -26,8 +37,12 @@ fn reason(e: std.sys.IoError) -> str {
 /// The full path of a plain file and what the disk says of it, or nothing when it is not there yet.
 fn found(given: str) -> (str, Option<std.sys.Stat>) needs { std.sys.Fs } fails { Refused } {
     let path = try { std.sys.Fs.resolve(given)? } catch { e => fail Refused { why: reason(e) } }
-    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { e => if e.kind is .NotFound { .None } else { fail Refused { why: reason(e) } } }
-    if st is .None && std.bytes.rfind_byte(path, '/') is .Some(p) && p > 0 && !seen_of(path[0..p]).there { fail Refused { why: "there is no such folder" } }
+    let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch {
+        e => if e.kind is .NotFound { .None } else { fail Refused { why: reason(e) } }
+    }
+    if st is .None && std.bytes.rfind_byte(path, '/') is .Some(p) && p > 0 && !seen_of(path[0..p]).there {
+        fail Refused { why: "there is no such folder" }
+    }
     if st is .Some(s) {
         if s.kind is .Dir { fail Refused { why: "it is a folder" } }
         if !(s.kind is .File) { fail Refused { why: "it is not a plain file" } }
@@ -36,7 +51,8 @@ fn found(given: str) -> (str, Option<std.sys.Stat>) needs { std.sys.Fs } fails {
 }
 
 fn must_be_text(b: [u8]) fails { Refused } {
-    if b.len() >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)) { fail Refused { why: "it is a UTF-16 text, and edit reads UTF-8 only" } }
+    let utf16 = b.len() >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))
+    if utf16 { fail Refused { why: "it is a UTF-16 text, and edit reads UTF-8 only" } }
     if std.bytes.find_byte(b, 0, b.len(), 0) < b.len() { fail Refused { why: "it is not a text file" } }
 }
 
@@ -64,20 +80,30 @@ pub fn open_file(given: str) -> Opened needs { std.sys.Fs, std.sys.Process } fai
     if kind is .Document { return document(path)? }
     let raw = std.bytes.Bytes.with_capacity(s.len + 1)
     try { std.sys.Fs.read_into(path, mut raw)? } catch { e => fail Refused { why: reason(e) } }
-    let seen = Seen { there: true, len: s.len, ns: s.modified.ns, inode: s.inode }
+    let seen = seen_in(s)
     must_be_text(raw.view_of())?
     // The bytes become the text where they lie, so a large file is in memory once.
-    let good: Option<str> = try { .Some(std.text.Builder.finish(move std.text.Builder.from_bytes(move raw)?)) } catch { _ => .None }
-    let text = match move good { .Some(t) => t, .None => {
-        let again = try { std.sys.Fs.read(path)? } catch { e => fail Refused { why: reason(e) } }
-        let t = ""
-        t.push_windows_1252(again)
-        return Opened { text: move t, path: path.clone(), name: path.clone(), ask_name: true, note: "This text has an old encoding (Windows 1252). A save writes UTF-8.", seen }
-    } }
-    Opened { text: move text, path: path.clone(), name: path.clone(), seen }
+    let good: Option<str> = try {
+        .Some(std.text.Builder.finish(move std.text.Builder.from_bytes(move raw)?))
+    } catch { std.Malformed { .. } => .None }
+    match move good {
+        .Some(text) => Opened { text, path: path.clone(), name: path.clone(), seen },
+        .None => old_encoding(path, seen)?,
+    }
 }
 
-pub fn name_of(path: str) -> str { match std.bytes.rfind_byte(path, '/') { .Some(p) => path[p + 1..path.len()].clone(), .None => path.clone() } }
+/// Text that is not UTF-8 is read as Windows 1252, the old encoding of the West.
+fn old_encoding(path: str, seen: Seen) -> Opened needs { std.sys.Fs } fails { Refused } {
+    let raw = try { std.sys.Fs.read(path)? } catch { e => fail Refused { why: reason(e) } }
+    let text = ""
+    text.push_windows_1252(raw)
+    let note = "This text has an old encoding (Windows 1252). A save writes UTF-8."
+    Opened { text: move text, path: path.clone(), name: path.clone(), ask_name: true, note, seen }
+}
+
+pub fn name_of(path: str) -> str {
+    match std.bytes.rfind_byte(path, '/') { .Some(p) => path[p + 1..path.len()].clone(), .None => path.clone() }
+}
 
 /// The words of a DOC, DOCX, RTF or ODT file, read by the tool that macOS has for it.
 fn document(path: str) -> Opened needs { std.sys.Process } fails { Refused } {
@@ -92,34 +118,20 @@ fn document(path: str) -> Opened needs { std.sys.Process } fails { Refused } {
     let to = "$stem.txt"
     // Word's own line and page breaks come as control characters.
     let text = out.stdout.replace("\u{2028}", "\n").replace("\u{0C}", "\n")
-    Opened { text, path: to, name: path.clone(), ask_name: true, note: "The words of the document. A save makes a new text file." }
+    let note = "The words of the document. A save makes a new text file."
+    Opened { text, path: to, name: path.clone(), ask_name: true, note }
 }
 
 /// Writes beside the file and then takes its place, so the old text stays whole until the new one is there.
 pub fn save_file(path: str, text: str) needs { std.os.Libc } fails { Refused } {
     try { std.os.replace_file_bytes_with_mode(path, text, .Synced, 420)? } catch {
-        std.os.Errno { code } => fail Refused { why: match code { 2 => "there is no such folder", 13 | 1 => "you may not write there", 28 => "the disk is full", 30 => "the disk can only be read", 21 => "it is a folder", _ => "error $code" } },
+        std.os.Errno { code } => fail Refused { why: match code {
+            1 | 13 => "you may not write there",
+            2 => "there is no such folder",
+            21 => "it is a folder",
+            28 => "the disk is full",
+            30 => "the disk can only be read",
+            _ => "error $code",
+        } },
     }
-}
-
-/// The text of the Mac's clipboard.
-pub fn clip_read() -> str needs { std.sys.Process } {
-    let cmd = std.sys.command("/usr/bin/env")
-    cmd.args = ["LC_ALL=en_US.UTF-8", "pbpaste"]
-    cmd.timeout_ns = 5_000_000_000
-    try { let o = std.sys.Process.run(cmd)?; o.stdout.clone() } catch { _ => "" }
-}
-
-/// Gives text to the Mac's clipboard, by way of a file in the user's own temporary folder.
-pub fn clip_write(text: str) -> bool needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
-    let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    let path = "$dir/edit-clip-${std.sys.Process.pid()}"
-    let ok = try { std.os.replace_file_bytes_with_mode(path, text, .RenameOnly, 384)?; true } catch { _ => false }
-    if !ok { return false }
-    let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "LC_ALL=en_US.UTF-8 pbcopy < \"$$1\"", "sh", path.clone()]
-    cmd.timeout_ns = 5_000_000_000
-    let done = try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
-    try { std.sys.Fs.remove(path)? } catch { _ => () }
-    done
 }

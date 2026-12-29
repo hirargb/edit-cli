@@ -1,0 +1,272 @@
+/// The editor in a window of its own. It draws the same rows as the terminal, with the letters,
+/// the pointer and the scrolling of the Mac. Every key and button ends in `App.key`, so the two
+/// ways cannot differ in what they do to a text.
+namespace edit
+
+pub const SIZE: f32 = 13.0
+const TOP: f32 = 28.0
+const FOOT: f32 = 28.0
+const BAR: f32 = 44.0
+const RAIL: f32 = 12.0
+
+/// How long the cursor blinks after the last key, in halves of a second. Then nothing wakes the program.
+const BLINKS: u64 = 40
+const READ_NS: u64 = 8_000_000
+
+@derive(Eq)
+pub enum Said {
+    Key { code: u32, mods: u8 }
+    Text { text: str }
+    Compose { text: str }
+    Down { x: f32, y: f32, clicks: u32, shift: bool }
+    Move { x: f32, y: f32 }
+    Up
+    Wheel { dx: f32, dy: f32 }
+    Size { w: f32, h: f32, focused: bool }
+    Blink
+    /// Time to read colours above the view, which a far jump has passed over.
+    Read
+    Pull
+    Close
+    Bigger { by: i32 }
+}
+
+@derive(Copy, Eq)
+pub enum Hold { None, Text, Rail }
+
+pub struct Win {
+    pub app: App
+    pub seen: Seen = Seen {}
+    pub light: bool = false
+    pub w: f32 = 920.0
+    pub h: f32 = 680.0
+    /// The width of a letter and the height of a row, in points.
+    pub cw: f32 = 8.0
+    pub lh: f32 = 20.0
+    pub size: f32 = SIZE
+    /// How far the first row is pushed up out of the view.
+    pub off: f32 = 0.0
+    /// What is left of a sideways move that is less than a letter.
+    pub side: f32 = 0.0
+    pub hold: Hold = Hold.None
+    pub px: f32 = 0.0
+    pub py: f32 = 0.0
+    pub focused: bool = true
+    pub blinks: u64 = 0
+    /// What an input method shows before its text is final.
+    pub compose: str = ""
+    pub host: u64 = 0
+}
+
+/// Whether a bar for typing stands above the text.
+pub fn Win.asks(w: Win) -> bool { w.app.mode is .Find | .From | .To | .Each | .Line | .Name | .Open }
+
+pub fn Win.sheet(w: Win) -> bool { w.app.mode is .AskQuit | .AskDisk | .AskExists | .Help }
+
+/// The height that is there for the text.
+pub fn Win.room(w: Win) -> f32 {
+    let r = w.h - TOP - 1.0 - FOOT - if w.asks() { BAR } else { 0.0 }
+    if r > w.lh { r } else { w.lh }
+}
+
+fn count_of(x: f32) -> u64 { if x > 0.0 { x.to_u64() } else { 0 } }
+
+/// Gives the editor the columns and rows that fit. The terminal keeps a row for its foot, so one more is told.
+pub fn Win.fit(mut w: Win) {
+    w.app.cols = max(1, count_of((w.w - RAIL) / w.cw))
+    w.app.rows = max(2, count_of(w.room() / w.lh) + 1)
+}
+
+/// The place in the text under a point of the text part.
+pub fn Win.place(w: Win, x: f32, y: f32) -> Pos {
+    let col = max(w.app.gutter(), count_of(x / w.cw + 0.4))
+    let head = w.app.head().to_f32() * w.lh
+    let row = if y < head { 0 } else { count_of((y - head + w.off) / w.lh) + w.app.head() }
+    w.app.place(col, row)
+}
+
+pub fn Win.scroll(mut w: Win, dy: f32) {
+    w.off += dy
+    let turns: u64 = 0
+    while w.off < 0.0 && turns < 100000 {
+        let was = w.app.top
+        w.app.scroll(false, 1)
+        if w.app.top == was || w.app.top.line < w.app.head() {
+            w.off = 0.0
+            w.app.top.line = max(w.app.top.line, w.app.head())
+            break
+        }
+        w.off += w.lh
+        turns += 1
+    }
+    while w.off >= w.lh && turns < 100000 {
+        let was = w.app.top
+        w.app.scroll(true, 1)
+        if w.app.top == was { w.off = 0.0; break }
+        w.off -= w.lh
+        turns += 1
+    }
+    // The last row may go up to the top, not beyond it.
+    if w.app.top.line + 1 >= w.app.doc.lines {
+        let last = w.app.top
+        w.app.scroll(true, 1)
+        if w.app.top == last { w.off = 0.0 } else { w.app.top = last }
+    }
+}
+
+/// Moves the view sideways by whole letters and keeps the rest for the next move.
+fn Win.slide(mut w: Win, dx: f32) {
+    w.side += dx
+    let back = w.side < 0.0
+    let n = count_of((if back { -w.side } else { w.side }) / w.cw)
+    let part = n.to_f32() * w.cw
+    w.app.left = if back { less(w.app.left, n) } else { min(w.app.left + n, w.longest()) }
+    w.side += if back { part } else { -part }
+}
+
+/// The view goes to where the rail at the side is held.
+fn Win.rail(mut w: Win, y: f32) {
+    let part = y / w.room()
+    let n = w.app.doc.lines.to_f32()
+    let at = min(count_of((if part < 0.0 { 0.0 } else { part }) * n), w.app.doc.lines - 1)
+    w.app.top = Pos { line: max(at, w.app.head()), col: 0 }
+    if w.app.top.line >= w.app.doc.lines { w.app.top.line = w.app.doc.lines - 1 }
+    w.off = 0.0
+}
+
+/// One key, button or move. What it needs from outside comes back.
+pub fn Win.take(mut w: Win, move said: Said) -> Act {
+    w.blinks = 0
+    let was = w.app.top
+    let act = Act.None
+    match move said {
+        .Key { code, mods } => {
+            w.compose = ""
+            act = w.app.key(code, mods)
+        },
+        .Text { text } => {
+            w.compose = ""
+            for c in text.chars() { act = w.app.key(c, 0) }
+        },
+        .Compose { text } => w.compose = move text,
+        .Down { x, y, clicks, shift } => {
+            if w.sheet() { return .None }
+            if x >= w.w - RAIL { w.hold = .Rail; w.rail(y); return .None }
+            if w.app.mode is .Find { w.app.mode = .Edit; w.fit() } else if w.asks() { return .None }
+            w.hold = .Text
+            w.px = x
+            w.py = y
+            let p = w.place(x, y)
+            w.app.press(p, clicks.to_u64(), shift)
+            w.app.note = ""
+            return .None
+        },
+        .Move { x, y } => {
+            w.px = x
+            w.py = y
+            match w.hold { .Rail => w.rail(y), .Text => w.reach(), .None => () }
+            return .None
+        },
+        .Pull => { w.reach(); return .None },
+        .Up => {
+            w.hold = .None
+            if w.app.mark is .Some(m) && m == w.app.cur { w.app.mark = .None }
+            return .None
+        },
+        .Wheel { dx, dy } => {
+            if w.sheet() { return .None }
+            w.scroll(dy)
+            if !w.app.wrap || w.app.table.cut != 0 { w.slide(dx) }
+            return .None
+        },
+        .Size { w: x, h: y, focused } => {
+            let back = focused && !w.focused
+            w.focused = focused
+            if x != w.w || y != w.h { w.w = x; w.h = y; w.fit(); w.app.top.col = 0 }
+            return if back { .Check } else { .None }
+        },
+        .Blink | .Read => return .None,
+        .Close => {
+            if w.app.mode is .AskQuit { return .None }
+            w.app.mode = .Edit
+            act = w.app.key('w', terminal.MOD_CTRL)
+        },
+        .Bigger { by } => {
+            let to = if by == 0 { SIZE } else { w.size + by.to_f32() }
+            if to >= 8.0 && to <= 40.0 { let k = to / w.size; w.size = to; w.cw *= k; w.lh = (to * 1.55).round() }
+        },
+    }
+    w.fit()
+    if w.app.mode is .Edit | .Find | .Each | .Line { w.app.follow() }
+    // The keys move the view by whole rows.
+    if w.app.top != was { w.off = 0.0 } else if w.off > 0.0 && w.app.cur.line == w.app.top.line { w.off = 0.0 }
+    act
+}
+
+/// The longest line that is seen, so that nobody scrolls sideways into nothing.
+fn Win.longest(w: Win) -> u64 {
+    let most: u64 = 0
+    for i in w.app.top.line..min(w.app.doc.lines, w.app.top.line + w.app.high() + 1) {
+        let s = w.app.doc.line(i)
+        let n = if s.len() > 100000 { s.len() } else { x_of(s, 0, s.len(), w.app.table) }
+        most = max(most, n)
+    }
+    less(most + 8, w.app.wide())
+}
+
+/// The selection follows the pointer, and the text runs on when the pointer is outside.
+fn Win.reach(mut w: Win) {
+    if !(w.hold is .Text) { return }
+    let r = w.room()
+    if w.py < 0.0 { w.scroll(-w.lh) } else if w.py > r { w.scroll(w.lh) }
+    let y = if w.py < 0.0 { w.app.head().to_f32() * w.lh } else if w.py >= r { r - 1.0 } else { w.py }
+    w.app.cur = w.place(w.px, y)
+    w.app.goal = .None
+    w.app.last = .Other
+}
+
+/// Where an input method shows its list, in points of the window.
+pub fn Win.caret(w: Win) -> ui.ImeCursor {
+    let a = w.app
+    let head = TOP + 1.0 + if w.asks() { BAR } else { 0.0 }
+    let x = 70.0
+    let y = TOP + 8.0
+    if a.mode is .Edit {
+        let rows: Vec<u64> = []
+        a.rows_at(a.cur.line, mut rows)
+        let r = row_of(rows, a.cur.col)
+        let n: u64 = 0
+        let p = a.top
+        while p.before(Pos { line: a.cur.line, col: r }) && n < a.rows + 2 { p = a.down_from(p, 1); n += 1 }
+        x = (a.gutter() + less(x_of(a.doc.line(a.cur.line), rows[r], a.cur.col, a.table), a.left)).to_f32() * w.cw
+        y = head + (n + a.head()).to_f32() * w.lh - w.off
+    }
+    ui.ImeCursor { x, y, w: 2.0, h: w.lh, sel_start: 0, sel_end: 0, active: if w.sheet() { 0 } else { 1 }, pad: 0 }
+}
+
+/// Reads colours for a few milliseconds, so that a key never waits long.
+pub fn Win.read_on(mut w: Win) {
+    let until = std.perf.now_ns() + READ_NS
+    while w.app.colours.fill(w.app.doc, w.app.top.line) && std.perf.now_ns() < until {}
+}
+
+/// Whether the pointer drags outside the text, so that the view must go on by itself.
+pub fn Win.pulls(w: Win) -> bool { w.hold is .Text && (w.py < 0.0 || w.py > w.room()) }
+
+/// Reads the colours up to what is seen, and widens the columns of a table to it. The draw changes nothing.
+pub fn Win.ready(mut w: Win) {
+    let _ = w.app.colours.at(w.app.doc, w.app.top.line)
+    w.app.know()
+    if w.app.table.cut != 0 {
+        let end = min(w.app.doc.lines, w.app.top.line + w.app.high() + 2)
+        for i in w.app.top.line..end { widen(mut w.app.table, w.app.doc.line(i), 40, .None) }
+    }
+}
+
+/// The part that takes the keys. It is always there, so no key is lost while a sheet comes or goes.
+pub fn spot() -> ui.Id { ui.key("root").child("main").child("text") }
+
+pub fn Win.title(w: Win) -> str {
+    let name = if w.app.path == "" { "New text" } else { name_of(w.app.path) }
+    if w.app.doc.dirty() { "$name, not saved" } else { name }
+}

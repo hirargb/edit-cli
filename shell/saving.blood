@@ -1,0 +1,63 @@
+/// Between the editor and the disk: a save, a change by others, and unsaved text that is kept.
+namespace edit
+
+fn save(mut a: App, given: str, sure: bool, mut seen: Seen) needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let path = home(given)
+    path = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { .. } => path }
+    let now = seen_of(path)
+    if !sure && now.there {
+        if path != a.path || !seen.there {
+            if !seen.there || now != seen { a.input = move path; a.mode = .AskExists; return }
+        }
+        else if now != seen { a.mode = .AskDisk; return }
+    }
+    let text = a.doc.whole()
+    try { save_file(path, text)? } catch { Refused { why } => { a.say("Not saved: $why.", true); return } }
+    seen = seen_of(path)
+    a.doc.saved = a.doc.rev
+    a.doc.group += 1
+    a.last = .Other
+    a.ask_name = false
+    if path != a.path { a.renamed(path) }
+    a.say("Saved", false)
+    if a.kind is .Json && text.len() < 4_000_000 {
+        if json_layout(text, 2) is .Err(e) {
+            a.say("Saved, but it is not valid JSON: line ${place_of(text, e.at).line + 1}, ${e.why}.", true)
+        }
+    }
+}
+
+/// The file may have changed while the person was in another window.
+fn check(mut a: App, mut seen: Seen) needs { std.sys.Fs, std.sys.Process } {
+    if !seen.there { return }
+    let now = seen_of(a.path)
+    if now == seen { return }
+    if !now.there { a.say("The file is gone from the disk. A save writes it again.", true); return }
+    if a.doc.dirty() { a.say("The file has changed on the disk.", true); return }
+    let o = try { open_file(a.path)? } catch { Refused { .. } => return }
+    seen = o.seen
+    let at = a.cur
+    a.set_all(o.text.replace("\r\n", "\n"))
+    a.doc.saved = a.doc.rev
+    a.cur = Pos { line: min(at.line, a.doc.lines - 1), col: 0 }
+    a.follow()
+    a.say("Read again: the file had changed on the disk.", false)
+}
+
+/// Keeps unsaved text beside the file, or in the home folder when that place refuses it. An
+/// earlier kept text is never written over.
+fn rescue(a: App) -> Option<str> needs { std.sys.Fs, std.sys.Env, std.os.Libc } {
+    if !a.doc.dirty() { return .None }
+    let name = if a.path == "" { "edit-unsaved.txt" } else { "${a.path}.unsaved" }
+    let home = "${std.sys.Env.var("HOME") ?? "/tmp"}/edit-unsaved.txt"
+    for base in [name, home] {
+        for i in 1..100 {
+            let to = if i == 1 { base.clone() } else { "$base-$i" }
+            if seen_of(to).there { continue }
+            let ok = try { save_file(to, a.doc.whole())?; true } catch { Refused { .. } => false }
+            if ok { return .Some(to) }
+            break
+        }
+    }
+    .Some("no file, because the disk refused it")
+}

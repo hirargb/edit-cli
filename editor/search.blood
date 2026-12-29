@@ -1,0 +1,72 @@
+/// Find, next, previous and replace.
+namespace edit
+
+/// More matches than this are not counted.
+const MOST: u64 = 10000
+
+/// Reads the matches again when the text or the word has changed.
+fn App.know_hits(mut a: App) {
+    if a.hits_of == a.query && a.hits_rev == a.doc.rev { return }
+    a.hits = a.doc.hits(a.query, MOST)
+    a.hits_of = a.query.clone()
+    a.hits_rev = a.doc.rev
+}
+
+/// The nearest match from a place, without going round the end.
+fn App.near_hit(a: App, from: Pos, back: bool) -> Option<Pos> {
+    if a.hits.len() == 0 { return .None }
+    // A list that was cut off says nothing of what follows it.
+    let none: Vec<Hit> = []
+    let known = if a.hits.len() < MOST { a.hits } else { none }
+    if back { a.doc.find_back(from, a.query, known) } else { a.doc.find(from, a.query, known) }
+}
+
+/// Selects the next match from a place, round the end when there is none before it.
+fn App.look(mut a: App, from: Pos, back: bool) {
+    if a.query == "" { return }
+    a.know_hits()
+    let n = a.hits.len()
+    let hit = a.near_hit(from, back)
+    let round = hit is .None && n > 0
+    if round {
+        let end = a.doc.end()
+        hit = a.near_hit(if back { Pos { line: end.line, col: end.col + 1 } } else { Pos {} }, back)
+    }
+    let .Some(p) = hit else {
+        a.mark = .None
+        if a.mode is .Find { a.cur = a.home }
+        a.say("No match", true)
+        return
+    }
+    a.go(p, false)
+    a.mark = .Some(p)
+    a.cur = Pos { line: p.line, col: p.col + a.query.len() }
+    if n >= MOST { a.say("10,000 matches or more", false); return }
+    a.say("Match ${a.doc.rank(a.hits, p) + 1} of $n${if round { ", round the end" } else { "" }}", false)
+}
+
+/// The text of the bar has changed.
+fn App.typed(mut a: App) {
+    if !(a.mode is .Find) { return }
+    a.query = a.input.clone()
+    a.note = ""
+    let home = a.home
+    if a.query == "" { a.cur = home; a.mark = .None } else { a.look(home, false) }
+}
+
+/// Opens the bar for a search, with what is selected as its word.
+fn App.ask_find(mut a: App) {
+    let t = a.picked()
+    let from = a.range()
+    a.open_bar(.Find, t)
+    if t == "" { return }
+    if from is .Some(r) { let (x, _) = r; a.home = x }
+    a.typed()
+}
+
+fn App.look_on(mut a: App) { let cur = a.cur; a.look(cur, false) }
+
+fn App.step_back(mut a: App) {
+    let from = match a.range() { .Some(r) => { let (x, _) = r; x }, .None => a.cur }
+    a.look(from, true)
+}

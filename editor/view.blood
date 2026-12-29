@@ -1,0 +1,121 @@
+/// The part of the text that is seen: rows, scrolling, and the letter under a cell.
+namespace edit
+
+pub fn App.head(a: App) -> u64 { if a.table.cut != 0 { 1 } else { 0 } }
+
+pub fn App.high(a: App) -> u64 { max(1, less(a.rows, 1 + a.head())) }
+
+pub fn App.gutter(a: App) -> u64 {
+    let n = a.doc.lines
+    let w: u64 = 1
+    while n >= 10 { n /= 10; w += 1 }
+    if a.cols < 24 { 0 } else { max(w, 2) + 2 }
+}
+
+pub fn App.wide(a: App) -> u64 { max(1, less(a.cols, a.gutter())) }
+
+/// Whether a line wraps. A line of more than 100,000 bytes runs on, so that it stays quick.
+fn App.wraps(a: App, line: u64) -> bool { a.wrap && a.table.cut == 0 && a.doc.len_of(line) <= 100000 }
+
+pub fn App.rows_at(a: App, line: u64, mut out: Vec<u64>) {
+    if a.wraps(line) { rows_of(a.doc.line(line), a.wide(), mut out) } else { out.clear(); out.push(0) }
+}
+
+/// The place `n` rows above.
+fn App.up_from(a: App, p: Pos, n: u64) -> Pos {
+    let r: Vec<u64> = []
+    let line = p.line
+    let row = p.col
+    let left = n
+    loop {
+        if row >= left { return Pos { line, col: row - left } }
+        if line <= a.head() { return Pos { line: a.head(), col: 0 } }
+        left -= row + 1
+        line -= 1
+        if !a.wrap { row = 0; let k = min(left, line - a.head()); line -= k; return Pos { line, col: 0 } }
+        a.rows_at(line, mut r)
+        row = r.len() - 1
+    }
+}
+
+/// The place `n` rows below, and how many rows that was.
+fn App.down_from(a: App, p: Pos, n: u64) -> Pos {
+    if !a.wrap || a.table.cut != 0 { return Pos { line: max(a.head(), min(a.doc.lines - 1, p.line + n)), col: 0 } }
+    let r: Vec<u64> = []
+    let line = p.line
+    let row = p.col
+    let left = n
+    loop {
+        a.rows_at(line, mut r)
+        let more = less(r.len(), row + 1)
+        if more >= left { return Pos { line, col: row + left } }
+        if line + 1 >= a.doc.lines { return Pos { line, col: less(r.len(), 1) } }
+        left -= more + 1
+        line += 1
+        row = 0
+    }
+}
+
+/// How many lines the person is told of: an empty one after the last line end does not count.
+pub fn App.lines_told(a: App) -> u64 {
+    let n = a.doc.lines
+    if n > 1 && a.doc.len_of(n - 1) == 0 { n - 1 } else { n }
+}
+
+/// Moves the view so that the cursor is in it.
+pub fn App.follow(mut a: App) {
+    if a.table.cut != 0 {
+        let (f, _, _) = field_at(a.doc.line(a.cur.line), a.table.cut, a.cur.col)
+        widen(mut a.table, a.doc.line(a.cur.line), 40, .Some(f))
+    }
+    let r: Vec<u64> = []
+    a.rows_at(a.cur.line, mut r)
+    let at = Pos { line: a.cur.line, col: row_of(r, a.cur.col) }
+    if a.top.line >= a.doc.lines { a.top = Pos { line: a.doc.lines - 1, col: 0 } }
+    if a.top.line < a.head() { a.top = Pos { line: a.head(), col: 0 } }
+    if at.line >= a.head() {
+        if at.before(a.top) { a.top = at }
+        else {
+            let high = a.high()
+            let first = a.up_from(at, high - 1)
+            if a.top.before(first) {
+                // A far jump puts the line in the middle, a step moves by a row.
+                a.top = if first.line > a.top.line + high { a.up_from(at, high / 2) } else { first }
+            }
+        }
+    }
+    if a.wraps(a.cur.line) { a.left = 0; return }
+    let x = x_of(a.doc.line(a.cur.line), 0, a.cur.col, a.table)
+    let wide = a.wide()
+    if x < a.left { a.left = less(x, wide / 4) }
+    else if x >= a.left + wide { a.left = x - wide + 1 + wide / 4 }
+}
+
+pub fn App.scroll(mut a: App, down: bool, n: u64) {
+    a.top = if down { a.down_from(a.top, n) } else { a.up_from(a.top, n) }
+}
+
+/// The place in the text under a cell of the screen.
+pub fn App.place(a: App, col: u64, row: u64) -> Pos {
+    let line = a.top.line
+    let r: Vec<u64> = []
+    let k: u64 = 0
+    if a.head() == 1 && row == 0 { line = 0 } else {
+        let p = a.down_from(Pos { line: max(a.top.line, a.head()), col: a.top.col }, row - a.head())
+        line = min(p.line, a.doc.lines - 1)
+        k = p.col
+    }
+    a.rows_at(line, mut r)
+    let s = a.doc.line(line)
+    let k2 = min(k, r.len() - 1)
+    let end = if k2 + 1 < r.len() { r[k2 + 1] } else { s.len() }
+    let x = less(col, a.gutter()) + a.left
+    let c = byte_at(s, r[k2], end, x, a.table)
+    Pos { line, col: if c == end && end < s.len() { before(s, end) } else { c } }
+}
+
+fn App.toggle_wrap(mut a: App) {
+    a.wrap = !a.wrap
+    a.top.col = 0
+    a.say(if a.wrap { "Long lines wrap." } else { "Long lines run on." }, false)
+}

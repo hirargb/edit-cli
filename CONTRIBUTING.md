@@ -1,0 +1,52 @@
+# Contributing
+
+Bug reports and pull requests are welcome.
+
+## Report a bug
+
+Open an issue with `edit --version`, your macOS version, whether it was the window or `-t`, what you did and what happened. A small file that shows the problem helps most. Take private text out of it first.
+
+## Build and test
+
+Build as in the [README](README.md#install). These need no other package:
+
+```sh
+tools/check.sh                               # compile, lint, line and file length, code tests
+tools/test.sh                                # all of that, then the terminal and the window tests
+tools/bench.sh                               # the work in a key, a scroll, a search and a frame
+python3 -I tests/compare.py out/edit         # the table in docs/BENCHMARKS.md, about three minutes
+python3 -I tests/soak.py out/edit            # 1,000 cycles in live windows: memory and processor time
+python3 -I tests/window_speed.py out/edit    # the window: start, key to frame, memory
+python3 -I tests/speed.py 'out/edit -t'      # the terminal version: start, keys, large files
+python3 -I tests/start_speed.py out/edit     # a start with a 200 MB file
+```
+
+The window tests open real windows behind all others and use a clipboard of their own. They do not take your keyboard.
+
+## Where things are
+
+| Folder | What is in it |
+| --- | --- |
+| `text/` | the text and what is known of it: lines and search, changes and undo, columns and wrapping, colours |
+| `editor/` | what each key and mouse action does, without disk, terminal or window |
+| `window/` | the window: its events, its picture, its bars and sheets |
+| `shell/` | the program around it: arguments, disk, clipboard, and the loops of the window and the terminal |
+| `tests/` | drives the real program; `hands.m` plays true events into a window |
+| `tools/` | build, check, test, bench |
+
+A test file stands beside what it tests. `bench.blood` is what `tools/bench.sh` measures.
+
+## Pull requests
+
+- One change for each pull request, with a test that fails without it.
+- `tools/check.sh` must say "good".
+- If it is about speed or memory, say what you measured, before and after.
+- Libraries come only from Blood's own repository.
+- `main` takes no force push.
+
+## Release
+
+1. Set the version in `package.blood` and in `shell/main.blood`, and merge that.
+2. Push a tag with the same version, such as `v0.3.0`, on `main`.
+
+GitHub then runs all tests, and puts the program that passed them into a release with its SHA-256.

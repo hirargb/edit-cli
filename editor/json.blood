@@ -1,0 +1,39 @@
+/// The layout of JSON, and the place of a fault in it.
+namespace edit
+
+/// Lays JSON out with one value on a line, or goes to what is wrong in it.
+fn App.format(mut a: App) {
+    if !(a.kind is .Json) { a.say("Only JSON has a layout key.", true); return }
+    let all = a.doc.text(Pos {}, a.doc.end())
+    match json_layout(all, a.indent) {
+        .Ok(out) => {
+            if all.ends_with("\n") { out.push("\n") }
+            if out == all { a.say("The layout is right already.", false); return }
+            a.set_all(out)
+            a.say("Laid out. ${a.ctrl_name()} Z takes it back.", false)
+        },
+        .Err(e) => {
+            a.go(place_of(all, e.at), false)
+            a.say("Not valid JSON: line ${a.cur.line + 1}, ${e.why}.", true)
+        },
+    }
+}
+
+pub struct Wrong { pub at: u64, pub why: str }
+
+pub fn json_layout(s: str, indent: u64) -> Result<str, Wrong> {
+    let how = std.json.PrettyOptions { indent, max_output: s.len() * 64 + 65536 }
+    let r: Result<str, std.json.Bad> = try std.json.format_pretty_with(s, how)
+    match move r {
+        .Ok(v) => .Ok(move v),
+        .Err(e) => .Err(Wrong { at: min(e.at, s.len()), why: "${e.expected} is missing" }),
+    }
+}
+
+/// The line and the byte of a place in a whole text.
+pub fn place_of(s: str, at: u64) -> Pos {
+    let stop = s.floor_char_boundary(min(at, s.len()))
+    let line = std.bytes.count_byte(s[0..stop], '\n')
+    let col = match std.bytes.rfind_byte(s[0..stop], '\n') { .Some(p) => stop - p - 1, .None => stop }
+    Pos { line, col }
+}
