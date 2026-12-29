@@ -1,4 +1,4 @@
-namespace edit
+namespace edit.window
 
 fn part(c: u32) -> f64 {
     let x = c.to_f64() / 255.0
@@ -38,12 +38,12 @@ test "keys of the window reach the editor as its own" {
     assert key_of(.Char { ch: 's' }, cmd) == .Some(.Key { code: 's', mods: terminal.MOD_SUPER })
     assert key_of(.Char { ch: '=' }, cmd) == .Some(.Bigger { by: 1 })
     let both = terminal.MOD_SUPER | terminal.MOD_SHIFT
-    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: KEY_LEFT, mods: both })
-    assert key_of(.Tab, none) == .Some(.Key { code: KEY_TAB, mods: 0 })
+    assert key_of(.Left, ui.Mods { cmd: true, shift: true }) == .Some(.Key { code: edit.KEY_LEFT, mods: both })
+    assert key_of(.Tab, none) == .Some(.Key { code: edit.KEY_TAB, mods: 0 })
 }
 
 fn win(text: str) -> Win {
-    let a = App.new(text.clone(), "", "")
+    let a = edit.App.new(text.clone(), "", "")
     a.window = true
     let w = Win { app: move a }
     w.fit()
@@ -60,7 +60,7 @@ test "the view scrolls by points and stops at both ends" {
     assert w.app.top.line == 0 && w.off == 0.0
     let _ = w.take(.Wheel { dx: 0.0, dy: 900000.0 })
     assert w.app.top.line == 300 && w.off == 0.0
-    let _ = w.take(.Key { code: KEY_UP, mods: 0 })
+    let _ = w.take(.Key { code: edit.KEY_UP, mods: 0 })
     assert w.app.cur.line == 0 && w.app.top.line == 0
 }
 
@@ -70,7 +70,7 @@ test "a click finds the letter under it, and a drag runs on past the edge" {
     let w = win(t)
     let x = (w.app.gutter() + 3).to_f32() * w.cw
     let _ = w.take(.Down { x, y: 45.0, clicks: 1, shift: false })
-    assert w.app.cur == Pos { line: 2, col: 3 }
+    assert w.app.cur == edit.Pos { line: 2, col: 3 }
     let _ = w.take(.Move { x, y: 5000.0 })
     assert w.pulls()
     let was = w.app.cur.line
@@ -86,7 +86,7 @@ test "the window asks before it closes on unsaved text" {
     let _ = w.take(.Text { text: "né" })
     assert w.app.doc.whole() == "néone\n"
     assert w.take(.Close) is .None && w.sheet()
-    let _ = w.take(.Key { code: KEY_ESCAPE, mods: 0 })
+    let _ = w.take(.Key { code: edit.KEY_ESCAPE, mods: 0 })
     assert !w.sheet()
     let _ = w.take(.Close)
     assert w.take(.Text { text: "y" }) is .Quit
@@ -113,11 +113,11 @@ test "larger letters show fewer rows and the usual size comes back" {
 test "a guess at the colours is put right while nobody types" {
     let t = "/* open\n"
     for i in 0..60000 { t.push("let a = $i\n") }
-    let a = App.new(move t, "a.rs", "a.rs")
+    let a = edit.App.new(move t, "a.rs", "a.rs")
     a.window = true
     let w = Win { app: move a }
     w.fit()
-    let _ = w.take(.Key { code: KEY_DOWN, mods: terminal.MOD_SUPER })
+    let _ = w.take(.Key { code: edit.KEY_DOWN, mods: terminal.MOD_SUPER })
     w.ready()
     let line = w.app.top.line
     assert w.app.colours.behind(line)

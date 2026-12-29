@@ -1,7 +1,7 @@
 /// The sheets over the text: the keys, and the questions.
-namespace edit
+namespace edit.window
 
-pub const MAC_KEYS: [(str, str); 22] = [
+pub const MAC_KEYS: [(str, str); 24] = [
     ("Cmd S", "Save"),
     ("Cmd Shift S", "Save under another name"),
     ("Cmd O", "Open another file"),
@@ -22,7 +22,9 @@ pub const MAC_KEYS: [(str, str); 22] = [
     ("Shift Tab", "Less indent, or the previous cell"),
     ("Cmd E", "Wrap long lines or let them run on"),
     ("Cmd J", "Lay out JSON and check it"),
-    ("Cmd T", "CSV as a table or as text"),
+    ("Cmd T", "Preview of Markdown, or CSV as a table"),
+    ("Cmd I", "Sort a table by the column of the cursor"),
+    ("Cmd U", "Show only the rows that hold a text"),
     ("Cmd +, -, 0", "Larger, smaller, usual letters"),
 ]
 
@@ -64,17 +66,17 @@ fn Win.keys(w: Win, mut v: ui.View<Said>, c: Skin) {
         }
     }
     v.row("ends", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
-        key(mut v, "shut", "Close", c, true, KEY_ESCAPE, 0)
+        key(mut v, "shut", "Close", c, true, edit.KEY_ESCAPE, 0)
     }
 }
 
 fn Win.question(w: Win, mut v: ui.View<Said>, c: Skin) {
     let a = w.app
-    let name = if a.path == "" { "This text" } else { name_of(a.path) }
+    let name = if a.path == "" { "This text" } else { edit.name_of(a.path) }
     let (title, more) = match a.mode {
         .AskQuit => ("Save the changes?", "$name has changes that are not saved."),
         .AskDisk => ("Save over the file?", "$name has changed on the disk since you opened it."),
-        _ => ("Save over that file?", "${name_of(a.input)} exists already."),
+        _ => ("Save over that file?", "${edit.name_of(a.input)} exists already."),
     }
     label(mut v, "title", title, c.text, 14.0, true)
     label(mut v, "more", more, c.quiet, 12.5, false)

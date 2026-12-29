@@ -1,0 +1,72 @@
+/// The picture of the preview.
+namespace edit.window
+
+fn ink_of(c: Skin, ink: u8) -> ui.Color {
+    match ink {
+        QUIET => c.quiet, LINK => c.mark, WHITE => c.ground, 7 => c.bad, k => c.inks[k.to_u64()],
+    }
+}
+
+fn Win.leaf(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let p = w.page
+    let (x, _) = w.page_span()
+    let high = w.room()
+    let y = -p.off
+    let i = p.top
+    while i >= p.first && i < p.first + p.laid.len() && y < high {
+        let l = p.laid[i - p.first]
+        if p.blocks[i].kind is .Code { .. } { w.code_ground(mut v, c, i, x, y) } else { slabs(mut v, c, l, x, y) }
+        for q in l.puts {
+            if y + q.y + q.high > 0.0 && y + q.y < high { put(mut v, c, q, x + q.x, y + q.y) }
+        }
+        y += l.high
+        i += 1
+    }
+    // The rail stands at its end when the last line is seen.
+    let all = w.app.doc.lines.to_f32()
+    let size = larger((if i >= p.blocks.len() && y <= high { all } else { p.line_of(i, y - high) }) - p.line(), 1.0)
+    if size < all { w.thumb(mut v, c, p.line() * (all - 1.0) / (all - size), all, size) }
+}
+
+fn slabs(mut v: ui.View<Said>, c: Skin, l: Laid, x: f32, y: f32) {
+    for s in l.slabs { slab(mut v, c, s, x + s.x, y + s.y, s.h) }
+}
+
+fn slab(mut v: ui.View<Said>, c: Skin, s: Slab, x: f32, y: f32, high: f32) {
+    let color = match s.look { 0 | 3 => c.panel, 1 => c.line, _ => c.mark }
+    if !s.edge { fill(mut v, x, y, s.w, high, color, s.radius); return }
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(x, y, s.w, high), fill: color, radius: s.radius, border_w: 1.0,
+        border_color: if s.look == 3 { c.quiet } else { c.line },
+    })
+}
+
+/// Parts of the same code stand on one ground. The first part that is seen draws it for all of them.
+fn Win.code_ground(w: Win, mut v: ui.View<Said>, c: Skin, i: u64, x: f32, y: f32) {
+    let p = w.page
+    let l = p.laid[i - p.first]
+    // The bars of quotes come after the ground.
+    for k in 1..l.slabs.len() { slab(mut v, c, l.slabs[k], x + l.slabs[k].x, y + l.slabs[k].y, l.slabs[k].h) }
+    let .Code { first, last, .. } = p.blocks[i].kind else { return }
+    if i != p.top && !first { return }
+    // An edge that lies out of view is drawn out of view.
+    let from = if first { y + l.pad } else { -20.0 }
+    let end = y + l.high
+    let done = last
+    let k = i + 1
+    while !done && k < p.first + p.laid.len() {
+        end += p.laid[k - p.first].high
+        if p.blocks[k].kind is .Code { last: z, .. } { done = z }
+        k += 1
+    }
+    if !done { end += 20.0 }
+    slab(mut v, c, l.slabs[0], x + l.slabs[0].x, from, end - from)
+}
+
+fn put(mut v: ui.View<Said>, c: Skin, q: Put, x: f32, y: f32) {
+    if q.code { fill(mut v, x - LIP, y + q.high * 0.1, q.w + 2.0 * LIP, q.high * 0.8, c.hover, 4.0) }
+    let color = ink_of(c, q.ink)
+    let font = ui.Font { face: q.face, explicit_face: true, size_pt: q.size }
+    let _ = v.paint_text(q.text, ui.PaintText { at: ui.Rect.new(x, y, q.w + 4.0, q.high), color, font })
+    if q.gone { fill(mut v, x, y + q.high * 0.52, q.w, 1.0, color, 0.0) }
+}

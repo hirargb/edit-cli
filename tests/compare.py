@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Compares small terminal editors on the same files: python3 -I tests/compare.py out/edit [--quick]
+"""Compares small terminal editors on the same files: python3 -I tests/compare.py out/edit [--quick] [--million]
+
+With --million it takes only the text of 1,000,000 lines, in less than a minute.
 
 Each editor has its default settings and an empty home folder. The runs take turns, so other work on
 the computer meets all of them alike. An editor that is not installed is left out, and named."""
@@ -7,14 +9,14 @@ import fcntl, os, pty, re, select, shutil, signal, statistics, struct, subproces
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from term import Term
 
-# How each one is started, goes to the end of the text, and gets ready to type.
+# How each one is started, goes to the end of the text, gets ready to type, and looks for a word.
 EDITORS = {
-    "edit -t": ([os.path.abspath(sys.argv[1]), "-t"], b"\x1b[1;5F", b""),
-    "vim, colours on": (["/usr/bin/vim", "--cmd", "syntax on"], b"G", b"A"),
-    "vim": (["/usr/bin/vim"], b"G", b"A"),
-    "nano (pico)": (["/usr/bin/pico"], b"\x17\x16", b""),
-    "mg": (["/usr/bin/mg"], b"\x1b>", b""),
-    "micro": (["micro"], b"\x1b[1;5F", b""),
+    "edit -t": ([os.path.abspath(sys.argv[1]), "-t"], b"\x1b[1;5F", b"", b"\x06needle\r"),
+    "vim, colours on": (["/usr/bin/vim", "--cmd", "syntax on"], b"G", b"A", b"/needle\r"),
+    "vim": (["/usr/bin/vim"], b"G", b"A", b"/needle\r"),
+    "nano (pico)": (["/usr/bin/pico"], b"\x17\x16", b"", b"\x17needle\r"),
+    "mg": (["/usr/bin/mg"], b"\x1b>", b"", b"\x13needle"),
+    "micro": (["micro"], b"\x1b[1;5F", b"", b"\x06needle\r"),
 }
 LIMIT = 30
 ESCAPES = re.compile(rb"\x1b\[[0-9;:?<>=]*[ !\"$%']*[@-~]|\x1b[\]P_^X].*?(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78DEHMc]", re.S)
@@ -69,7 +71,7 @@ class Run:
         os.kill(self.pid, signal.SIGKILL); os.waitpid(self.pid, 0); os.close(self.fd)
         # What a killed editor leaves would make the next one ask about it.
         for left in os.listdir(HERE):
-            if left not in ("home", "small.py", "big.log"): os.remove(os.path.join(HERE, left))
+            if left not in ("home", "small.py", "big.log", "million.txt"): os.remove(os.path.join(HERE, left))
 
 def start(e):
     r = Run(EDITORS[e][0], "small.py"); ms = r.until(b"FIRSTLINE", r.began); r.end()
@@ -104,6 +106,29 @@ def big(e):
     end = r.key(EDITORS[e][1], b"LASTLINE"); m = r.memory(); r.end()
     return first, end, m
 
+def million(e):
+    """A text of 1,000,000 lines: the first text, a word in line 900,000, the last line, and the memory."""
+    r = Run(EDITORS[e][0], "million.txt"); first = r.until(b"FIRSTLINE", r.began); r.quiet()
+    found = r.key(EDITORS[e][3], b"GOAL"); r.quiet(); m = r.memory(); r.end()
+    r = Run(EDITORS[e][0], "million.txt"); r.until(b"FIRSTLINE", r.began); r.quiet()
+    last = r.key(EDITORS[e][1], b"LASTLINE"); r.end()
+    return first, found, last, m
+
+def take_million(here, times):
+    with open("million.txt", "w") as f:
+        f.write("FIRSTLINE\n")
+        for i in range(2, 1_000_000):
+            f.write("the needle lies here, GOAL\n" if i == 900_000 else f"line {i} of a long text, with words such as river, stone and {i * 7 % 900}\n")
+        f.write("LASTLINE")
+    rows = {e: [] for e in here}
+    for _ in range(times):
+        for e in here: rows[e].append(million(e))
+    print(f"| 1,000,000 lines, {os.path.getsize('million.txt') / 1e6:.0f} MB | first text | find a word in line 900,000 | to the last line | memory |")
+    print("|" + "---|" * 5)
+    for e in here:
+        a, b, c, d = middle(rows[e])
+        print(f"| {e} | {told(a, 'ms', 0)} | {told(b, 'ms', 0)} | {told(c, 'ms', 1)} | {told(d, 'MB', 0)} |")
+
 def middle(rows): return [None if None in c else statistics.median(c) for c in zip(*rows)]
 def told(v, unit, digits=1): return "none in 30 s" if v is None else f"{v:,.{digits}f} {unit}"
 
@@ -111,14 +136,16 @@ HERE = tempfile.mkdtemp(prefix="edit-compare-"); HOME = os.path.join(HERE, "home
 try:
     with open("small.py", "w") as f:
         f.write("# FIRSTLINE\n" + "".join(f"def f{i}(a):\n    return a + {i}  # note\n" for i in range(1500)))
-    with open("big.log", "w") as f:
-        block = "".join(f"2026-12-29 01:00:{i % 60:02d} INFO worker {i} did its part of the work in {i * 7 % 900} ms\n" for i in range(20000))
-        f.write("FIRSTLINE\n")
-        while f.tell() < 200_000_000: f.write(block)
-        f.write("LASTLINE\n")
     here = [e for e in EDITORS if shutil.which(EDITORS[e][0][0])]
     print("left out, not installed:", ", ".join(e for e in EDITORS if e not in here) or "none")
+    if "--million" not in sys.argv:
+        with open("big.log", "w") as f:
+            block = "".join(f"2026-12-29 01:00:{i % 60:02d} INFO worker {i} did its part of the work in {i * 7 % 900} ms\n" for i in range(20000))
+            f.write("FIRSTLINE\n")
+            while f.tell() < 200_000_000: f.write(block)
+            f.write("LASTLINE\n")
     for e in here: start(e)  # The first start of a program reads it from the disk.
+    if "--million" in sys.argv: take_million(here, 3); sys.exit()
     starts = {e: [] for e in here}
     for _ in range(20 if "--quick" not in sys.argv else 3):
         for e in here: starts[e].append(start(e))

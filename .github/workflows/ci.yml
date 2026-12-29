@@ -28,13 +28,13 @@ jobs:
         with:
           persist-credentials: false
 
-      # The version is the pin in package.blood. The checksum is the one in the release's SHA256SUMS.txt.
+      # The version is the pin in workspace.blood. The checksum is the one in the release's SHA256SUMS.txt.
       - name: Compiler
         env:
           VERSION: 0.0.25
           SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
         run: |
-          grep -q "toolchain: \"$VERSION\"" package.blood
+          grep -q "toolchain: \"$VERSION\"" workspace.blood
           cd "$RUNNER_TEMP"
           curl --fail --silent --show-error --location --retry 3 --output blood.tar.gz \
             "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-macos-arm64.tar.gz"
@@ -48,7 +48,7 @@ jobs:
       - name: Packages
         run: |
           "$HOME/.blood/bin/blood" pkg fetch
-          git diff --exit-code package.lock
+          git diff --exit-code
 
       - name: Standard and code tests
         run: tools/check.sh
@@ -65,12 +65,12 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tests/window.py out/edit
 
-      # The file that the tests ran on is the file that a release gets, with the licences of what is in it.
+      # The files that the tests ran on are the files that a release gets, with the licences of what is in it.
       - name: Pack
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         run: |
           name="edit-${GITHUB_REF_NAME#v}-macos-arm64"
-          mkdir -p "pack/$name" && cp out/edit README.md "pack/$name/"
+          mkdir -p "pack/$name" && cp out/edit out/edit-window README.md "pack/$name/"
           from=$(dirname "$(readlink "$HOME/.blood/bin/blood")")
           cp "$from/LICENSE" "pack/$name/BLOOD-LICENSE"
           cp "$from/THIRD-PARTY-NOTICES.md" "$from/UNICODE-LICENSE.txt" "pack/$name/"

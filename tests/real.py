@@ -110,6 +110,14 @@ t.send('\t').send('y'); ok('it asks at each match',lambda: 'Replace 2 of 3?' in 
 t.send('n').send('y').send(C('s'),0.2); ok('and changes only those with a yes',lambda: read('e.txt')==b'cow 1\ncat 2\ncow 3\n',lambda: read('e.txt'))
 t.send(C('a')); ok('the size of the selection is told',lambda: '3 lines, 6 words, 18 characters selected' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
 
+write('t.csv','name,n\nb,10\na,9\nc,-2\nab,x\n'); t=go('t.csv'); t.send('\t').send('\x1bs',0.2)
+order=lambda: [l.split()[1] for l in t.show().split('\n')[1:5]]
+ok('Alt S sorts a table by the column of the cursor',lambda: order()==['c','a','b','ab'],lambda: t.show())
+t.send('\x1bs',0.2); ok('and once more turns it round',lambda: order()==['ab','b','a','c'],lambda: t.show())
+t.send(C('u')).send('a',0.2); ok('a filter shows only some rows',lambda: '2 of 4 rows' in t.show() and [l.split()[1] for l in t.show().split('\n')[1:3]]==['ab','a'],lambda: t.show())
+t.send('\r').send('Z').send('\x1b',0.2).send(C('s'),0.2); ok('the file keeps its order',lambda: read('t.csv')==b'name,n\nb,10\na,9\nc,-2\nab,Zx\n',lambda: read('t.csv')); t.send(C('q')); t.end()
+write('m.md','# a\n'); t=go('m.md'); t.send(C('t')); ok('the terminal says where the preview is',lambda: 'preview of Markdown is in the window' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
+
 a=b'A'*3_000_000+b'\n'; b=b'B'+a; write('k.txt',a); whole=0; random.seed(3)
 for i in range(12):
     write('k.txt',a); t=Term([E,'-t','k.txt'],80,24,None,D); t.read(0.15); t.send('B',0.05); os.write(t.fd,C('s')); time.sleep(random.random()*0.02); os.kill(t.pid,signal.SIGKILL); os.waitpid(t.pid,0); whole+=read('k.txt') in (a,b)

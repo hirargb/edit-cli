@@ -1,0 +1,141 @@
+namespace edit.window
+
+fn read_on(text: str) -> Win needs { ui.WindowHost } {
+    let a = edit.App.new(text.clone(), "a.md", "a.md")
+    a.window = true
+    let w = Win { app: move a }
+    w.fit()
+    w.app.follow()
+    let _ = w.take(.Key { code: 't', mods: terminal.MOD_SUPER })
+    w.settle()
+    w
+}
+
+fn many(n: u64) -> str {
+    let t = "# Name\n\n"
+    for i in 0..n { t.push("Words of $i.\n\n") }
+    t
+}
+
+fn does(mut w: Win, move said: Said) needs { ui.WindowHost } { let _ = w.take(move said); w.settle() }
+
+/// Every word of the page in reading order, a sign between two rows.
+fn words_seen(w: Win) -> str {
+    let out = ""
+    let y: f32 = -1.0
+    for l in w.page.laid {
+        for p in l.puts {
+            if out != "" { out.push(if p.y == y { "" } else { "/" }) }
+            y = p.y
+            out.push(p.text)
+        }
+        y = -1.0
+    }
+    out
+}
+
+test "the page scrolls over its blocks and stops at both ends" {
+    provide { ui.WindowHost } {
+        let w = read_on(many(300))
+        assert w.page.on && w.page.top == 0 && w.page.off == 0.0
+        does(mut w, .Wheel { dx: 0.0, dy: 500.0 })
+        let (top, off) = (w.page.top, w.page.off)
+        assert top > 5
+        // Down in parts and up at once comes back to the same place.
+        for _ in 0..50 { does(mut w, .Wheel { dx: 0.0, dy: 40.0 }) }
+        does(mut w, .Wheel { dx: 0.0, dy: -2000.0 })
+        assert w.page.top == top && (w.page.off - off) * (w.page.off - off) < 0.01
+        does(mut w, .Wheel { dx: 0.0, dy: -90000.0 })
+        assert w.page.top == 0 && w.page.off == 0.0
+        does(mut w, .Wheel { dx: 0.0, dy: 900000.0 })
+        let end = (w.page.top, w.page.off)
+        assert end.0 > 270 && end.0 < 300
+        does(mut w, .Key { code: edit.KEY_HOME, mods: 0 })
+        assert w.page.top == 0
+        does(mut w, .Key { code: edit.KEY_DOWN, mods: terminal.MOD_SUPER })
+        assert w.page.top == end.0 && (w.page.off - end.1) * (w.page.off - end.1) < 0.01
+        // Only what was seen is set out.
+        assert w.page.laid.len() < 60
+    }
+}
+
+test "the text comes back where the page was, and nothing is typed into the page" {
+    provide { ui.WindowHost } {
+        let w = read_on(many(300))
+        does(mut w, .Text { text: "x" })
+        does(mut w, .Key { code: edit.KEY_BACKSPACE, mods: 0 })
+        does(mut w, .Key { code: 'v', mods: terminal.MOD_SUPER })
+        assert !w.app.doc.dirty()
+        does(mut w, .Key { code: edit.KEY_ESCAPE, mods: 0 })
+        assert !w.page.on && w.app.cur == edit.Pos { line: 0, col: 0 }
+        does(mut w, .Key { code: 't', mods: terminal.MOD_SUPER })
+        does(mut w, .Wheel { dx: 0.0, dy: 3000.0 })
+        let line = w.page.blocks[w.page.top].from
+        does(mut w, .Key { code: 't', mods: terminal.MOD_CTRL })
+        assert line > 50 && w.app.cur.line == line && w.app.top.line == line
+        // And the page opens where the text is.
+        does(mut w, .Key { code: 't', mods: terminal.MOD_SUPER })
+        assert w.page.blocks[w.page.top].from == line
+        does(mut w, .Key { code: 'f', mods: terminal.MOD_SUPER })
+        assert !w.page.on && w.app.mode is .Find
+    }
+}
+
+test "a page follows a change of its text, of its width and of its letters" {
+    provide { ui.WindowHost } {
+        let w = read_on("one two three four five six seven eight nine ten eleven twelve\n")
+        assert words_seen(w) == "one two three four five six seven eight nine ten eleven twelve"
+        does(mut w, .Size { w: 360.0, h: 400.0, focused: true })
+        assert words_seen(w).contains("/")
+        let high = w.page.laid[0].high
+        does(mut w, .Bigger { by: 3 })
+        assert w.page.laid[0].high > high
+        w.app = edit.App.new("", "a.md", "a.md")
+        w.app.doc.rev = 9
+        w.settle()
+        assert w.page.blocks.len() == 0 && w.page.top == 0
+        does(mut w, .Wheel { dx: 0.0, dy: 90.0 })
+        does(mut w, .Key { code: edit.KEY_END, mods: 0 })
+        does(mut w, .Key { code: edit.KEY_ESCAPE, mods: 0 })
+        assert !w.page.on
+    }
+}
+
+/// The height of some words and their rows. Without a window, letters of size 10 are 5 points wide.
+fn rows(s: str) -> str needs { ui.WindowHost } {
+    let spot = Spot { x: 0.0, y: 0.0, wide: 50.0, size: 10.0, high: 16.0, strong: false, ink: 0 }
+    let (puts, high, _) = flow(0, edit.runs_of(s), spot)
+    let out = "${high.to_u64()}:"
+    let y: f32 = 0.0
+    for p in puts { if p.y != y { out.push("/") }; y = p.y; out.push(p.text) }
+    out
+}
+
+test "words end their row at a blank, and only a word that is too long is cut" {
+    provide { ui.WindowHost } {
+        assert rows("aaaa bbbbb cc") == "32:aaaa bbbbb/cc"
+        assert rows("aaaa bbbbbb") == "32:aaaa/bbbbbb"
+        assert rows("aa **bb**cccccc d") == "32:aa/bbcccccc d"
+        assert rows("a 123456789012345 b") == "48:a/1234567890/12345 b"
+        assert rows("éééééééééééé") == "32:éééééééééé/éé"
+        assert rows("") == "0:"
+    }
+}
+
+test "wide tables share the page, and code keeps every letter" {
+    provide { ui.WindowHost } {
+        let long = ""
+        for i in 0..80 { long.push("word$i ") }
+        let w = read_on("| a | b |\n|--|--|\n| 1 | $long |\n| x | y | z |\n\n```\n\tone  two\n$long\n```\n")
+        let wide = w.page.sheet.wide
+        for l in w.page.laid {
+            for p in l.puts { assert p.x >= 0.0 && p.x + p.w <= wide + 0.5 }
+            for s in l.slabs { assert s.x + s.w <= wide + 0.5 }
+        }
+        let seen = words_seen(w)
+        assert seen.contains("    one  two") && !seen.contains("z")
+        let code = ""
+        for p in w.page.laid[1].puts { code.push(p.text) }
+        assert code == "    one  two$long"
+    }
+}

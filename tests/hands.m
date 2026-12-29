@@ -1,4 +1,4 @@
-// Hands for tests/window.py: loaded into the real `edit` program, it keeps the window behind all
+// Hands for tests/window.py: loaded into the real `edit-window` program, it keeps the window behind all
 // others, never makes the program active, and sends it true key, mouse and scroll events.
 // EDIT_HANDS names a file with one step a line. Pictures are taken of this window only.
 #import <AppKit/AppKit.h>
@@ -84,6 +84,8 @@ static void step(void) {
 }
 __attribute__((constructor)) static void hands(void) {
     const char *f = getenv("EDIT_HANDS"); if (!f) return;
+    // `edit` only starts the window. The hands belong to the program that has one.
+    if (strcmp(getprogname(), "edit-window")) return;
     // A window that the program starts itself plays its own steps, never the same ones again.
     if ([NSProcessInfo.processInfo.arguments containsObject:@"--inside"]) { f = getenv("EDIT_HANDS_INSIDE"); if (!f) f = "/dev/null"; }
     NSPasteboard *own = [NSPasteboard pasteboardWithUniqueName];

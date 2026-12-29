@@ -28,7 +28,7 @@ fn save(mut a: App, given: str, sure: bool, mut seen: Seen) needs { std.sys.Fs, 
 }
 
 /// The file may have changed while the person was in another window.
-fn check(mut a: App, mut seen: Seen) needs { std.sys.Fs, std.sys.Process } {
+fn check(mut a: App, mut seen: Seen) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if !seen.there { return }
     let now = seen_of(a.path)
     if now == seen { return }

@@ -1,0 +1,100 @@
+/// A table of a Markdown text on its page.
+namespace edit.window
+
+@derive(Copy, Eq)
+enum Side { Left, Middle, Right }
+
+fn sides(s: str) -> Vec<Side> {
+    let out: Vec<Side> = []
+    for c in edit.cells_of(s) {
+        let n = c.len()
+        let right = n > 0 && c.byte(n - 1) == ':'
+        out.push(if right && c.byte(0) == ':' && n > 1 { .Middle } else if right { .Right } else { .Left })
+    }
+    out
+}
+
+/// How wide the columns are: as their words need, and when that is too much, the wide ones share what is left.
+fn columns(d: edit.Doc, head: u64, p: Sheet, wide: f32, edge: f32) -> Vec<f32> needs { ui.WindowHost } {
+    let w: Vec<f32> = []
+    for i in head..edit.min(d.lines, head + 2 + SAMPLE) {
+        if i == head + 1 { continue }
+        let s = d.line(i)
+        if !s.contains("|") { break }
+        let cells = edit.cells_of(s)
+        for c in 0..cells.len() {
+            // A row holds as many cells as the names. What is more does not show.
+            if c >= w.len() { if i == head { w.push(0.0) } else { break } }
+            let (_, _, n) = flow(p.host, edit.runs_of(cells[c]), cell_spot(p, 0.0, 0.0, 100000.0, i == head))
+            w[c] = larger(w[c], n + 2.0 * edge + 1.0)
+        }
+    }
+    share(mut w, wide)
+    w
+}
+
+fn share(mut w: Vec<f32>, wide: f32) {
+    let sum: f32 = 0.0
+    for x in w { sum += x }
+    if sum <= wide { return }
+    let left = wide
+    let many = w.len()
+    let done = Vec.filled<bool>(w.len(), false)
+    loop {
+        let part = left / edit.max(many, 1).to_f32()
+        let more = false
+        for i in 0..w.len() {
+            if !done[i] && w[i] <= part { done[i] = true; left -= w[i]; many -= 1; more = true }
+        }
+        if more && many > 0 { continue }
+        for i in 0..w.len() { if !done[i] { w[i] = part } }
+        return
+    }
+}
+
+fn cell_spot(p: Sheet, x: f32, y: f32, wide: f32, strong: bool) -> Spot {
+    let size = p.size * 0.93
+    Spot { x, y, wide, size, high: (size * 1.5).round(), strong, ink: 0 }
+}
+
+fn Laid.table(
+    mut l: Laid, d: edit.Doc, b: edit.Block, p: Sheet, x: f32, wide: f32, head: u64,
+) needs { ui.WindowHost } {
+    let edge = (p.size * 0.7).round()
+    let w = columns(d, head, p, wide, edge)
+    let side = sides(d.line(head + 1))
+    let all: f32 = 0.0
+    for c in w { all += c }
+    let y = l.pad
+    let lines: Vec<Slab> = []
+    for i in b.from..b.to {
+        if i == head + 1 { continue }
+        let cells = edit.cells_of(d.line(i))
+        let at = x
+        let high: f32 = 0.0
+        for c in 0..edit.min(cells.len(), w.len()) {
+            let room = larger(w[c] - 2.0 * edge, 8.0)
+            let spot = cell_spot(p, at + edge, y + edge * 0.6, room, i == head)
+            let (puts, h, n) = flow(p.host, edit.runs_of(cells[c]), spot)
+            let turn = if c >= side.len() { Side.Left } else { side[c] }
+            let rest = larger(room - n, 0.0)
+            let more = match turn { .Left => 0.0, .Middle => rest / 2.0, .Right => rest }
+            for q in puts { l.puts.push(Put { x: q.x + more, ..q.clone() }) }
+            high = larger(high, h)
+            at += w[c]
+        }
+        high = larger(high, cell_spot(p, 0.0, 0.0, 0.0, false).high) + edge * 1.2
+        if i == head { l.slabs.push(Slab { x, y, w: all, h: high, look: 0 }) }
+        lines.push(Slab { x, y: y + high - 1.0, w: all, h: 1.0, look: 1 })
+        y += high
+    }
+    let top = l.pad
+    if b.from == head { l.slabs.push(Slab { x, y: top, w: all, h: 1.0, look: 1 }) }
+    let at = x
+    for i in 0..w.len() + 1 {
+        l.slabs.push(Slab { x: if i == w.len() { at - 1.0 } else { at }, y: top, w: 1.0, h: y - top, look: 1 })
+        if i < w.len() { at += w[i] }
+    }
+    for s in lines { l.slabs.push(s) }
+    l.high = y
+}

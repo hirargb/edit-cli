@@ -15,11 +15,6 @@ pub fn Pos.before(a: Pos, b: Pos) -> bool { a.line < b.line || (a.line == b.line
 @derive(Copy, Eq)
 pub struct Chunk { pub piece: u64, pub from: u64, pub to: u64, pub n: u64, pub first: u64 }
 
-const CHUNK_LINES: u64 = 1024
-
-/// The start of every 16th line of a piece is kept, so that a line is found without reading what is before it.
-const STEP: u64 = 16
-
 pub struct Doc {
     pub pieces: Vec<str> = []
     /// For each piece, where its lines 16, 32, 48 and so on start.
@@ -48,28 +43,6 @@ pub fn max(a: u64, b: u64) -> u64 { if a > b { a } else { b } }
 
 pub fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
 
-/// Splits a piece into chunks of lines, and gives the start of every 16th line.
-pub fn index(s: str, piece: u64) -> (Vec<Chunk>, Vec<u64>) {
-    let marks: Vec<u64> = []
-    let line: u64 = 0
-    let out: Vec<Chunk> = []
-    let b: [u8] = s
-    let to = b.len()
-    let start: u64 = 0
-    let n: u64 = 0
-    let at: u64 = 0
-    loop {
-        let p = std.bytes.find_byte(b, at, to, '\n')
-        n += 1
-        line += 1
-        if p >= to { out.push(Chunk { piece, from: start, to, n, first: line - n }); break }
-        if n == CHUNK_LINES { out.push(Chunk { piece, from: start, to: p, n, first: line - n }); start = p + 1; n = 0 }
-        at = p + 1
-        if line % STEP == 0 { marks.push(at) }
-    }
-    (out, marks)
-}
-
 /// Whether every line of the file ends with `\r\n`.
 fn all_crlf(s: str) -> bool {
     let b: [u8] = s
@@ -87,15 +60,34 @@ fn all_crlf(s: str) -> bool {
 
 pub fn Doc.new(move text: str) -> Doc {
     let d = Doc {}
+    let s = d.plain(move text)
+    let (chunks, marks) = index(s, 0)
+    d.begin(move s, move chunks, move marks)
+    d
+}
+
+/// The same for a file from the disk: a large one is split by all cores.
+pub fn Doc.load(move text: str) -> Doc needs { std.tasks.Tasks } {
+    let d = Doc {}
+    let s = d.plain(move text)
+    let (chunks, marks) = if s.len() < WORTH_THREADS { index(s, 0) } else { index_wide(s) }
+    d.begin(move s, move chunks, move marks)
+    d
+}
+
+/// The text as the editor keeps it: `\n` ends a line, and no byte order mark.
+fn Doc.plain(mut d: Doc, move text: str) -> str {
     let s = move text
     if s.starts_with("\u{FEFF}") { d.bom = true; s = s[3..s.len()].clone() }
     if all_crlf(s) { d.crlf = true; s = s.replace("\r\n", "\n") }
-    let (chunks, marks) = index(s, 0)
+    s
+}
+
+fn Doc.begin(mut d: Doc, move s: str, move chunks: Vec<Chunk>, move marks: Vec<u64>) {
     d.chunks = move chunks
     d.marks.push(move marks)
     d.pieces.push(move s)
     d.recount(0)
-    d
 }
 
 fn Doc.recount(mut d: Doc, from: u64) {

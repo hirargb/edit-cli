@@ -123,3 +123,32 @@ test "a search that knows the matches gives the same as one that does not" (seed
         assert d.find_back(p, "aa", hits) == d.find_back(p, "aa", [])
     }
 }
+
+test "a text that is split by many cores has the same lines" {
+    let t = ""
+    // Lines of many lengths, also empty ones, and more than the number that threads are used for.
+    for i in 0..60000 { t.push("x".repeat(i % 41)); t.push("$i\n") }
+    assert t.len() > WORTH_THREADS
+    for tail in ["", "last"] {
+        let s = "$t$tail"
+        let one = Doc.new(s.clone())
+        let wide = provide { std.tasks.PoolTasks } { Doc.load(s.clone()) }
+        assert wide.lines == one.lines && one.lines == 60001
+        for i in 0..one.lines { if wide.line(i) != one.line(i) { assert i == 60001 } }
+        assert wide.whole() == s
+        let _ = wide.replace(Pos { line: 30000, col: 0 }, Pos { line: 30001, col: 0 }, "new\n", Pos {}, false)
+        assert wide.line(30000) == "new" && wide.line(30001) == one.line(30001)
+    }
+}
+
+test "a text is cut at its line ends only" {
+    let b: [u8] = "a\nbb\n\ncccc\nd\n"
+    for most in 1..12 {
+        let next: u64 = 0
+        for p in cut(b, most) {
+            assert p.from == next && (p.to == b.len() || b[p.to] == '\n')
+            next = p.to + 1
+        }
+        assert next == b.len() + 1
+    }
+}

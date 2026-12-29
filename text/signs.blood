@@ -1,0 +1,155 @@
+/// The signs that a line of Markdown can start with.
+namespace edit
+
+/// Goes over blanks from byte `at`, which stands in column `col`, and gives the byte and the column after them.
+pub fn blanks(s: str, at: u64, col: u64) -> (u64, u64) {
+    let i = at
+    let c = col
+    while i < s.len() && blank(s.byte(i)) { c += if s.byte(i) == '\t' { 4 - c % 4 } else { 1 }; i += 1 }
+    (i, c)
+}
+
+pub fn run_of(s: str, at: u64, b: u8) -> u64 {
+    let n: u64 = 0
+    while at + n < s.len() && s.byte(at + n) == b { n += 1 }
+    n
+}
+
+/// How many signs of a quote a line starts with, and the byte after them.
+pub fn quotes_of(s: str) -> (u8, u64) {
+    let n: u8 = 0
+    let at: u64 = 0
+    loop {
+        let (x, indent) = blanks(s, at, 0)
+        if x >= s.len() || s.byte(x) != '>' || indent > 3 || n == 20 { return (n, at) }
+        n += 1
+        at = if x + 1 < s.len() && s.byte(x + 1) == ' ' { x + 2 } else { x + 1 }
+    }
+}
+
+fn rule_at(s: str, x: u64) -> bool {
+    let b = s.byte(x)
+    if b != '-' && b != '*' && b != '_' { return false }
+    let n: u64 = 0
+    for i in x..s.len() { if s.byte(i) == b { n += 1 } else if !blank(s.byte(i)) { return false } }
+    n >= 3
+}
+
+fn fence_at(s: str, x: u64) -> bool {
+    let b = s.byte(x)
+    if b != '`' && b != '~' { return false }
+    let n = run_of(s, x, b)
+    n >= 3 && (b == '~' || std.bytes.find_byte(s, x + n, s.len(), '`') >= s.len())
+}
+
+/// The sign of an item of a list, and the byte after it.
+fn item_at(s: str, x: u64) -> Option<(Sign, u64)> {
+    let b = s.byte(x)
+    let end = x + 1
+    let sign = Sign.Dot
+    if b >= '0' && b <= '9' {
+        let n: u64 = 0
+        end = x
+        while end < s.len() && end < x + 9 && s.byte(end) >= '0' && s.byte(end) <= '9' {
+            n = n * 10 + (s.byte(end) - '0').to_u64()
+            end += 1
+        }
+        if end >= s.len() || (s.byte(end) != '.' && s.byte(end) != ')') { return .None }
+        end += 1
+        sign = .Number { n }
+    } else if b != '-' && b != '*' && b != '+' { return .None }
+    if end < s.len() && !blank(s.byte(end)) { return .None }
+    .Some((sign, end))
+}
+
+/// The box of a task: whether it has a mark in it.
+fn task_at(s: str, x: u64) -> Option<bool> {
+    if x + 3 > s.len() || s.byte(x) != '[' || s.byte(x + 2) != ']' { return .None }
+    if x + 3 < s.len() && !blank(s.byte(x + 3)) { return .None }
+    match s.byte(x + 1) { ' ' => .Some(false), 'x' | 'X' => .Some(true), _ => .None }
+}
+
+/// Whether a line starts a block of its own, so that no paragraph before it goes on.
+fn starts_block(s: str, x: u64) -> bool {
+    let b = s.byte(x)
+    if b == '#' { let n = run_of(s, x, '#'); return n <= 6 && (x + n >= s.len() || blank(s.byte(x + n))) }
+    // Dashes under a paragraph make a heading of it.
+    if rule_at(s, x) { return b != '-' || s[x..s.len()].contains(" ") }
+    fence_at(s, x) || !(item_at(s, x) is .None)
+}
+
+/// Whether the line under line `i` parts the head of a table from its rows.
+fn table_at(d: Doc, i: u64, x: u64) -> bool {
+    if i + 1 >= d.lines || !d.line(i).contains("|") { return false }
+    let s = d.line(i + 1)
+    let (_, at) = quotes_of(s)
+    let bars: u64 = 0
+    let dashes: u64 = 0
+    for k in at..s.len() {
+        match s.byte(k) { '|' => bars += 1, '-' => dashes += 1, ':' | ' ' | '\t' => (), _ => return false }
+    }
+    x < d.line(i).len() && dashes > 0 && bars > 0
+}
+
+/// Whether a line only says where a link with a name goes: `[name]: address`.
+fn meaning_at(s: str, x: u64) -> bool {
+    if s.byte(x) != '[' || x + 1 >= s.len() || s.byte(x + 1) == '^' { return false }
+    let p = std.bytes.find_byte(s, x, s.len(), ']')
+    p + 1 < s.len() && p > x + 1 && s.byte(p + 1) == ':'
+}
+
+/// The text of a block without the signs of quotes and the blanks before its lines.
+pub fn block_text(d: Doc, b: Block) -> str {
+    let out = ""
+    for i in b.from..b.to {
+        let s = d.line(i)
+        let at = if i == b.from { b.at } else { blanks(s, quotes_of(s).1, 0).0 }
+        if i > b.from { out.push("\n") }
+        out.push(s[min(at, s.len())..s.len()])
+    }
+    if b.kind is .Heading { .. } {
+        // Signs at the end of a heading belong to it as well.
+        let n = out.len()
+        while n > 0 && blank(out.byte(n - 1)) { n -= 1 }
+        let m = n
+        while m > 0 && out.byte(m - 1) == '#' { m -= 1 }
+        if m == 0 { return "" }
+        if m == n || !blank(out.byte(m - 1)) { return out }
+        while m > 0 && blank(out.byte(m - 1)) { m -= 1 }
+        return out[0..m].clone()
+    }
+    out
+}
+
+/// One line of code without the quotes and the `column` blanks before it.
+pub fn code_of(s: view str, column: u64) -> view str {
+    let at = quotes_of(s).1
+    let col: u64 = 0
+    while at < s.len() && col < column && blank(s.byte(at)) {
+        col += if s.byte(at) == '\t' { 4 - col % 4 } else { 1 }
+        at += 1
+    }
+    s[at..s.len()]
+}
+
+/// The cells of a row, each without the blanks round it.
+pub fn cells_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = blanks(s, quotes_of(s).1, 0).0
+    let n = s.len()
+    while n > i && blank(s.byte(n - 1)) { n -= 1 }
+    if i < n && s.byte(i) == '|' { i += 1 }
+    if n > i && s.byte(n - 1) == '|' && (n < 2 || s.byte(n - 2) != '\\') { n -= 1 }
+    let from = i
+    loop {
+        if i >= n || s.byte(i) == '|' {
+            let x = blanks(s, from, 0).0
+            let y = min(i, n)
+            while y > x && blank(s.byte(y - 1)) { y -= 1 }
+            out.push(if x < y { s[x..y].clone() } else { "" })
+            if i >= n { return out }
+            from = i + 1
+        } else if s.byte(i) == '\\' { i += 1 }
+        i += 1
+    }
+}

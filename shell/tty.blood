@@ -4,7 +4,7 @@ namespace edit
 /// Runs the editor until the person leaves it, and gives the status for the shell.
 fn in_terminal(move a: App, move seen: Seen) -> u8 needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals,
-    terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+    terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
     let h = terminal.Host.open()
     if !h.is_tty() {
@@ -32,7 +32,7 @@ fn App.sized(mut a: App, u: terminal.Screen) {
 /// The loop. When the terminal goes away with unsaved text, the text is kept in a file beside
 /// the real one, and its path comes back.
 fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+    std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
     let size = h.size()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
@@ -46,6 +46,7 @@ fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
     let fresh = true
     let _ = h.set_cursor_shape(.Bar)
     loop {
+        a.arrange()
         if fresh || u.dirty {
             rev += 1
             terminal.clear(mut u.grid)
@@ -104,7 +105,9 @@ fn App.hear(mut a: App, ev: terminal.Event, u: terminal.Screen, mut paste: Vec<u
 }
 
 /// Does what the editor cannot do by itself.
-fn App.act(mut a: App, act: Act, mut seen: Seen) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } {
+fn App.act(mut a: App, act: Act, mut seen: Seen) needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.tasks.Tasks,
+} {
     match act {
         .None | .Quit | .Open { .. } => (),
         .Copy => if clip_write(a.clip) is .Some(why) { a.say(why, true) },

@@ -50,10 +50,22 @@ fn found(given: str) -> (str, Option<std.sys.Stat>) needs { std.sys.Fs } fails {
     (path, st)
 }
 
-fn must_be_text(b: [u8]) fails { Refused } {
+fn must_be_text(b: [u8], zero: bool) fails { Refused } {
     let utf16 = b.len() >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF))
     if utf16 { fail Refused { why: "it is a UTF-16 text, and edit reads UTF-8 only" } }
-    if std.bytes.find_byte(b, 0, b.len(), 0) < b.len() { fail Refused { why: "it is not a text file" } }
+    if zero { fail Refused { why: "it is not a text file" } }
+}
+
+fn has_zero(b: [u8]) -> bool { std.bytes.find_byte(b, 0, b.len(), 0) < b.len() }
+
+/// Whether a file holds a zero byte, which no text has. All cores look at a large one.
+fn holds_zero(b: [u8]) -> bool needs { std.tasks.Tasks } {
+    if b.len() < WORTH_THREADS { return has_zero(b) }
+    let parts = cut(b, std.tasks.Tasks.width())
+    for found in std.tasks.par_map(parts.view_of(), |p: Stretch| -> bool { has_zero(b[p.from..p.to]) }) {
+        if found { return true }
+    }
+    false
 }
 
 /// Refuses what `open_file` would refuse, by the start of the file only. The command looks so
@@ -69,11 +81,11 @@ pub fn glance(given: str) needs { std.sys.Fs } fails { Refused } {
         defer { let _ = try std.sys.Fs.close(move fd) }
         let _ = std.sys.Fs.read_at(fd, 0, 65536, mut raw)?
     } catch { e => fail Refused { why: reason(e) } }
-    must_be_text(raw.view_of())?
+    must_be_text(raw.view_of(), has_zero(raw.view_of()))?
 }
 
 /// Reads a file. A path that is not there yet gives an empty text.
-pub fn open_file(given: str) -> Opened needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+pub fn open_file(given: str) -> Opened needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Refused } {
     let (path, st) = found(given)?
     let .Some(s) = st else { return Opened { text: "", path: path.clone(), name: path.clone(), note: "A new file" } }
     let (kind, _) = kind_of(name_of(path))
@@ -81,7 +93,7 @@ pub fn open_file(given: str) -> Opened needs { std.sys.Fs, std.sys.Process } fai
     let raw = std.bytes.Bytes.with_capacity(s.len + 1)
     try { std.sys.Fs.read_into(path, mut raw)? } catch { e => fail Refused { why: reason(e) } }
     let seen = seen_in(s)
-    must_be_text(raw.view_of())?
+    must_be_text(raw.view_of(), holds_zero(raw.view_of()))?
     // The bytes become the text where they lie, so a large file is in memory once.
     let good: Option<str> = try {
         .Some(std.text.Builder.finish(move std.text.Builder.from_bytes(move raw)?))
@@ -99,6 +111,12 @@ fn old_encoding(path: str, seen: Seen) -> Opened needs { std.sys.Fs } fails { Re
     text.push_windows_1252(raw)
     let note = "This text has an old encoding (Windows 1252). A save writes UTF-8."
     Opened { text: move text, path: path.clone(), name: path.clone(), ask_name: true, note, seen }
+}
+
+/// A path with the home folder in the place of its `~`.
+pub fn home(path: str) -> str needs { std.sys.Env } {
+    if !path.starts_with("~/") { return path.clone() }
+    "${std.sys.Env.var("HOME") ?? "~"}/${path[2..path.len()]}"
 }
 
 pub fn name_of(path: str) -> str {

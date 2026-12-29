@@ -35,15 +35,15 @@ pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
     a.know()
     if a.table.cut != 0 {
         // The columns are as wide as what is seen needs.
-        for i in a.top.line..min(a.doc.lines, a.top.line + a.high()) { widen(mut a.table, a.doc.line(i), 40, .None) }
+        let end = min(a.shown(), a.top.line + a.high())
+        for i in a.top.line..end { widen(mut a.table, a.doc.line(a.line_at(i)), 40, .None) }
         a.row(mut g, mut b, 0, 0, 0, 1)
-        let k = Ink { lex: syntax.start("") }
+        a.arrow(mut g)
         let y: u64 = 1
-        for i in max(a.top.line, 1)..a.doc.lines {
+        for i in max(a.top.line, 1)..a.shown() {
             if y > a.high() { break }
-            let _ = k
             b.spans.clear()
-            a.row(mut g, mut b, i, 0, y, 1)
+            a.row(mut g, mut b, a.line_at(i), 0, y, 1)
             y += 1
         }
     } else {
@@ -66,6 +66,15 @@ pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
     }
     a.foot(mut g)
     if a.mode is .Help { a.help(mut g) }
+}
+
+/// The column that the rows are sorted by has an arrow after its name.
+fn App.arrow(a: App, mut g: terminal.Grid) {
+    if a.sign_at() is .Some(at) {
+        let (x, sign) = at
+        if x < a.left || x - a.left >= a.wide() { return }
+        let _ = put(mut g, a.gutter() + x - a.left, 0, 1, sign, usual(terminal.ATTR_BOLD))
+    }
 }
 
 /// One row of the screen: row `r` of line `line`, at `y`.
@@ -143,9 +152,8 @@ fn App.foot_place(a: App, mut g: terminal.Grid) {
     let name = if a.path == "" { "New text" } else { name_of(a.path) }
     let mark = if a.doc.dirty() { " *" } else { "" }
     let col = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {}) + 1
-    let n = a.lines_told()
     let size = a.selected()
-    if size == "" { size = "${a.cur.line + 1}:$col  $n ${if n == 1 { "line" } else { "lines" }}" }
+    if size == "" { size = "${a.cur.line + 1}:$col  ${a.rows_told()}" }
     let place = "$size  F1 keys"
     let e = put(mut g, 1, y, less(a.cols, 2), "$name$mark", usual(STRONG))
     if a.note != "" { e = put(mut g, e + 2, y, less(a.cols, e + 3), a.note, if a.bad { ink(1, STRONG) } else { base }) }
@@ -167,14 +175,14 @@ pub const KEYS: [(str, str); 22] = [
     ("Ctrl B", "Go to the partner of a bracket"),
     ("Ctrl G", "Go to a line"),
     ("Alt arrows", "Go by words, move a line up or down"),
-    ("Ctrl D", "Double the line"),
-    ("Ctrl K", "Delete the line"),
+    ("Ctrl D  K", "Double or delete the line"),
     ("Ctrl /", "Comment the line or take that away"),
-    ("Tab", "Indent, or the next cell of a table"),
-    ("Shift Tab", "Less indent, or the previous cell"),
+    ("Tab, Shift Tab", "Indent, or go by the cells of a table"),
     ("Ctrl E", "Wrap long lines or let them run on"),
     ("Ctrl J", "Lay out JSON and check it"),
     ("Ctrl T", "CSV as a table or as text"),
+    ("Ctrl U", "Show only the rows that hold a text"),
+    ("Alt S", "Sort a table, also by a click on a name"),
     ("Esc", "Close this"),
 ]
 

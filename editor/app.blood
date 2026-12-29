@@ -5,7 +5,7 @@ namespace edit
 pub enum Act { None, Quit, Save { path: str, sure: bool }, Open { path: str }, Copy, Paste, Check }
 
 @derive(Copy, Eq)
-pub enum Mode { Edit, Find, From, To, Each, Line, Name, Open, Help, AskQuit, AskDisk, AskExists }
+pub enum Mode { Edit, Find, From, To, Each, Line, Name, Open, Filter, Help, AskQuit, AskDisk, AskExists }
 
 /// What the last change was, so that typing is taken back a word at a time.
 @derive(Copy, Eq)
@@ -15,6 +15,7 @@ pub struct App {
     pub doc: Doc
     pub colours: Colours
     pub table: Table = Table {}
+    pub order: Order = Order {}
     pub kind: Kind
     /// The path to save to, empty for a text without a name yet.
     pub path: str
@@ -25,6 +26,7 @@ pub struct App {
     /// The column that up and down keep to.
     pub goal: Option<u64> = .None
     /// The first row that is seen: a line and a row of it.
+    /// In a table that is sorted or filtered it is a row of the view.
     pub top: Pos = Pos {}
     pub left: u64 = 0
     pub wrap: bool = false
@@ -63,9 +65,10 @@ pub struct App {
     pub hits_rev: u64 = 0
 }
 
-pub fn App.new(move text: str, path: str, name: str) -> App {
+pub fn App.new(move text: str, path: str, name: str) -> App { App.on(Doc.new(move text), path, name) }
+
+pub fn App.on(move d: Doc, path: str, name: str) -> App {
     let (kind, lang) = kind_of(name_of(name))
-    let d = Doc.new(move text)
     let comment = comment_of(name, kind).clone()
     let a = App { doc: move d, colours: Colours.new(kind, lang), kind, path: path.clone(), comment }
     a.wrap = kind is .Text | .Markdown | .Document
@@ -88,8 +91,10 @@ pub fn App.renamed(mut a: App, path: str) {
 }
 
 fn App.measure(mut a: App) {
+    let n = min(a.doc.lines, 1000)
     a.table.widths.clear()
-    for i in 0..min(a.doc.lines, 1000) { widen(mut a.table, a.doc.line(i), 40, .None) }
+    for i in 0..n { widen(mut a.table, a.doc.line(i), 40, .None) }
+    a.table.right = a.doc.amounts(a.table.cut, n)
 }
 
 /// Takes the indent that the file has already.

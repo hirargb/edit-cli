@@ -7,22 +7,39 @@ pub struct Hit { pub chunk: u64, pub at: u64 }
 
 pub fn lower(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
 
-/// The first match of `q` in `b[from..to]`. `any` takes no notice of case, and then `q` is in small letters.
+/// Whether `q` stands at `at`. `any` takes no notice of case, and then `q` is in small letters.
+fn stands(b: [u8], at: u64, q: [u8], any: bool) -> bool {
+    let k: u64 = 0
+    while k < q.len() && (b[at + k] == q[k] || (any && lower(b[at + k]) == q[k])) { k += 1 }
+    k == q.len()
+}
+
+/// The bit that makes a small letter of a capital one, for bytes that are to be compared with `c`.
+fn fold(c: u8, any: bool) -> u8 { if any && c >= 'a' && c <= 'z' { 32 } else { 0 } }
+
+/// The first match of `q` in `b[from..to]`. Two rare letters of `q` are looked for in 16 places
+/// at once, and only where both stand the rest is compared.
 pub fn find_in(b: [u8], from: u64, to: u64, q: [u8], any: bool) -> Option<u64> {
     let n = q.len()
-    if n == 0 || to < n { return .None }
-    let last = to - n + 1
-    let c = q[0]
-    let up = if any && c >= 'a' && c <= 'z' { c - 32 } else { c }
+    if n == 0 || to < from + n { return .None }
+    let (i, j) = if n > 1 { std.bytes.find_pair_offsets(q) } else { (0u64, 0u64) }
+    let far = max(i, j) + 16
     let at = from
-    while at < last {
-        at = if up == c { std.bytes.find_byte(b, at, last, c) } else { std.bytes.find_byte2(b, at, last, c, up) }
-        if at >= last { return .None }
-        let k: u64 = 1
-        while k < n && (b[at + k] == q[k] || (any && lower(b[at + k]) == q[k])) { k += 1 }
-        if k == n { return .Some(at) }
-        at += 1
+    let one = fold(q[i], any)
+    let two = fold(q[j], any)
+    while at + far <= to {
+        let x = std.simd.u8x16.load(b, at + i) | std.simd.u8x16.splat(one)
+        let y = std.simd.u8x16.load(b, at + j) | std.simd.u8x16.splat(two)
+        let m = ((x == q[i]) & (y == q[j])).bitmask()
+        while m != 0 {
+            let p = at + m.trailing_zeros().to_u64()
+            if p + n > to { return .None }
+            if stands(b, p, q, any) { return .Some(p) }
+            m &= m - 1
+        }
+        at += 16
     }
+    while at + n <= to { if stands(b, at, q, any) { return .Some(at) }; at += 1 }
     .None
 }
 

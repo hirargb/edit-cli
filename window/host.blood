@@ -1,34 +1,34 @@
-/// The editor in a window: its own program, its loop, and the look of the Mac.
-namespace edit
+/// The program of the window: its start, its loop, and the look of the Mac.
+namespace edit.window
 
-/// Starts this program again as a window that lives on without the terminal.
-fn apart(args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env } {
-    // A bare name is looked up on the PATH again, as the shell did.
-    let .Some(raw) = std.os.argv0_bytes() else { return false }
-    let cmd = std.sys.command(std.text.from_utf8_lossy(raw.view_of()))
-    cmd.args = ["--inside"]
-    for s in args { cmd.args.push(s.clone()) }
-    let how = std.sys.SpawnOptions {
-        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true,
-    }
-    let child = try { std.sys.spawn_io(cmd, how)? } catch { std.sys.IoError { .. } => return false }
-    match move std.sys.IoChild.detach(move child) {
-        .Ok(_) => true,
-        .Err(std.sys.IoDetachError { child: left, .. }) => { std.sys.IoChild.abort(move left); false },
-    }
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.os.Libc, ui.WindowHost,
+        std.tasks.PoolTasks,
+    } { run(std.os.args()) }
+}
+
+/// `edit` starts this program and has looked at the words of the command already.
+fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
+} {
+    let .Some(asked) = edit.ask(args, { p => edit.seen_of(p).there }) else { return 2 }
+    let seen = edit.Seen {}
+    let a = try { edit.opened(asked, mut seen)? } catch { edit.Refused { why } => {
+        if asked.wait { edit.wrong("${asked.file} did not open: $why."); return 1 }
+        // No terminal hears this one, so the window itself says it. The short name leaves room for the reason.
+        let none = edit.App.new("", "", "")
+        none.say("${edit.name_of(asked.file)} did not open: $why.", true)
+        none
+    } }
+    window(move a, seen)
 }
 
 /// Whether the Mac shows light windows. It writes the word Dark into its settings for the other look.
 fn light() -> bool needs { std.sys.Fs, std.sys.Env } {
-    let settings = home("~/Library/Preferences/.GlobalPreferences.plist")
+    let settings = edit.home("~/Library/Preferences/.GlobalPreferences.plist")
     let b = try { std.sys.Fs.read(settings)? } catch { std.sys.IoError { .. } => return true }
-    find_in(b.view_of(), 0, b.len(), "Dark", false) is .None
-}
-
-/// A path with the home folder in the place of its `~`.
-fn home(path: str) -> str needs { std.sys.Env } {
-    if !path.starts_with("~/") { return path.clone() }
-    "${std.sys.Env.var("HOME") ?? "~"}/${path[2..path.len()]}"
+    edit.find_in(b.view_of(), 0, b.len(), "Dark", false) is .None
 }
 
 fn looks(s: Win) -> ui.app.WindowSpec {
@@ -43,8 +43,8 @@ fn looks(s: Win) -> ui.app.WindowSpec {
     }
 }
 
-fn window(move a: App, seen: Seen) -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost,
+fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
 } {
     a.window = true
     let w = Win { app: move a, seen, light: light() }
@@ -67,14 +67,16 @@ fn window(move a: App, seen: Seen) -> u8 needs {
             } },
             { _id, s, mut v => s.draw(mut v) },
             { mut s, move m, mut cmds => {
-                let act = Act.None
+                let act = edit.Act.None
                 match move m {
                     .Blink => s.blinks += 1,
                     .Read => s.read_on(),
                     other => { act = s.take(move other); cmds.focus(spot()) },
                 }
                 if s.act(act) { cmds.quit() }
+                s.app.arrange()
                 s.ready()
+                s.settle()
             } },
         )
         if !more { break }
@@ -96,8 +98,8 @@ fn window(move a: App, seen: Seen) -> u8 needs {
 }
 
 /// Does what the editor cannot do by itself. Whether the window must close.
-fn Win.act(mut w: Win, act: Act) -> bool needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost,
+fn Win.act(mut w: Win, act: edit.Act) -> bool needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
 } {
     match act {
         .None => (),
@@ -110,11 +112,11 @@ fn Win.act(mut w: Win, act: Act) -> bool needs {
             w.app.paste(t)
         },
         .Save { path, sure } => {
-            save(mut w.app, path, sure, mut w.seen)
+            edit.save(mut w.app, path, sure, mut w.seen)
             return w.app.leaving && !w.app.doc.dirty()
         },
-        .Check => { w.light = light(); check(mut w.app, mut w.seen) },
-        .Open { path } => if !apart([home(path)]) { w.app.say("It did not open.", true) },
+        .Check => { w.light = light(); edit.check(mut w.app, mut w.seen) },
+        .Open { path } => if !edit.apart([edit.home(path)]) { w.app.say("It did not open.", true) },
     }
     false
 }

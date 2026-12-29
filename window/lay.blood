@@ -1,0 +1,163 @@
+/// The blocks of a Markdown text set out on a page: where their words, lines and grounds stand.
+namespace edit.window
+
+/// A ground or a line: 0 the panel, 1 the lines, 2 the mark of a task that is done, 3 its box when it is open.
+@derive(Copy)
+pub struct Slab {
+    pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub look: u8,
+    pub radius: f32 = 0.0, pub edge: bool = false,
+}
+
+/// A block that is ready to be drawn. `pad` is the room above it, and `high` holds it as well.
+pub struct Laid {
+    pub high: f32
+    pub pad: f32
+    pub puts: Vec<Put> = []
+    pub slabs: Vec<Slab> = []
+}
+
+/// What the size and the width of a page say.
+@derive(Copy, Eq)
+pub struct Sheet { pub host: u64, pub wide: f32, pub size: f32 }
+
+const STEP_QUOTE: f32 = 1.3
+const STEP_LIST: f32 = 1.8
+/// The rows of a table that say how wide its columns are.
+const SAMPLE: u64 = 100
+
+fn larger(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// Headings from the first to the sixth level, in sizes of the text.
+fn level_size(n: u64) -> f32 { match n { 1 => 1.9, 2 => 1.5, 3 => 1.22, 4 => 1.08, _ => 1.0 } }
+
+/// The room between two blocks, in sizes of the text.
+fn room_between(was: Option<edit.Block>, b: edit.Block) -> f32 {
+    let .Some(a) = was else { return 1.8 }
+    match b.kind {
+        .Heading { level } => return if a.kind is .Heading { .. } { 1.0 } else if level <= 2 { 2.1 } else { 1.6 },
+        .Code { first, .. } => if !first { return 0.0 },
+        .Table { head } => if b.from != head { return 0.0 },
+        .Rule => return 1.6,
+        .Text => (),
+    }
+    if a.kind is .Rule { return 1.6 }
+    if a.kind is .Heading { .. } { return 0.7 }
+    if !(b.sign is .None) && a.lists > 0 && a.kind is .Text { 0.2 } else { 0.95 }
+}
+
+pub fn lay(d: edit.Doc, was: Option<edit.Block>, b: edit.Block, p: Sheet) -> Laid needs { ui.WindowHost } {
+    let pad = room_between(was, b) * p.size
+    let x = (b.quotes.to_f32() * STEP_QUOTE + b.lists.to_f32() * STEP_LIST) * p.size
+    let wide = larger(p.wide - x, p.size * 6.0)
+    let l = Laid { high: pad, pad }
+    let ink: u8 = if b.quotes > 0 { QUIET } else { 0 }
+    match b.kind {
+        .Heading { level } => {
+            let size = p.size * level_size(level)
+            l.words(d, b, p, Spot { x, y: pad, wide, size, high: (size * 1.3).round(), strong: true, ink })
+        },
+        .Text => {
+            let high = (p.size * 1.6).round()
+            l.words(d, b, p, Spot { x, y: pad, wide, size: p.size, high, strong: false, ink })
+            l.sign(b, p, x, high)
+        },
+        .Rule => { l.slabs.push(Slab { x, y: pad, w: wide, h: 1.0, look: 1 }); l.high += 1.0 },
+        .Code { .. } => l.code(d, b, p, x, wide),
+        .Table { head } => l.table(d, b, p, x, wide, head),
+    }
+    if l.high == pad && b.sign is .None {
+        // A block that shows nothing takes no room, but the page still starts below its edge.
+        return if was is .None { l } else { Laid { high: 0.0, pad: 0.0 } }
+    }
+    let above = if was is .Some(a) && a.quotes >= b.quotes { 0.0 } else { pad }
+    for q in 0..b.quotes.to_u64() {
+        let at = q.to_f32() * STEP_QUOTE * p.size
+        l.slabs.push(Slab { x: at, y: above, w: 3.0, h: l.high - above, look: 1 })
+    }
+    l
+}
+
+fn Laid.words(mut l: Laid, d: edit.Doc, b: edit.Block, p: Sheet, spot: Spot) needs { ui.WindowHost } {
+    let (puts, high, _) = flow(p.host, edit.runs_of(edit.block_text(d, b)), spot)
+    l.puts = puts
+    l.high += high
+}
+
+/// The sign of an item stands before its first row.
+fn Laid.sign(mut l: Laid, b: edit.Block, p: Sheet, x: f32, high: f32) needs { ui.WindowHost } {
+    if b.sign is .None { return }
+    if l.puts.len() == 0 { l.high += high }
+    let text = match b.sign { .Dot => "•", .Number { n } => "$n.", .Done => "✓", _ => "" }
+    let boxed = b.sign is .Open | .Done
+    let size = if boxed { p.size * 0.8 } else { p.size }
+    let wide = measure(p.host, text, size, ui.FACE_REGULAR)
+    let side = (p.size * 0.95).round()
+    let at = x - p.size * 0.5
+    if boxed {
+        let y = l.pad + ((high - side) / 2.0).round()
+        let done = b.sign is .Done
+        let look: u8 = if done { 2 } else { 3 }
+        l.slabs.push(Slab { x: at - side, y, w: side, h: side, look, radius: 3.0, edge: !done })
+    }
+    if text == "" { return }
+    let left = if boxed { at - (side + wide) / 2.0 } else { at - wide }
+    l.puts.push(Put { x: left, y: l.pad, w: wide, high, size, text, ink: if boxed { WHITE } else { QUIET } })
+}
+
+/// Lines of code on their own ground. A long line goes on in the next row.
+fn Laid.code(mut l: Laid, d: edit.Doc, b: edit.Block, p: Sheet, x: f32, wide: f32) needs { ui.WindowHost } {
+    let .Code { head, first, last } = b.kind else { return }
+    let size = p.size * 0.86
+    let high = (size * 1.55).round()
+    let edge = (p.size * 0.8).round()
+    let cw = measure(p.host, "0000000000", size, ui.FACE_MONO) / 10.0
+    let most = edit.max(8, (larger(wide - 2.0 * edge, 1.0) / cw).to_u64())
+    let y = l.pad + if first { edge } else { 0.0 }
+    let lex = lexer(d, b, head)
+    let spans: Vec<syntax.Span> = []
+    let rows: Vec<u64> = []
+    for i in b.from..b.to {
+        let s = edit.code_of(d.line(i), b.at).to_owned().replace("\t", "    ")
+        syntax.lex_line(mut lex, s, mut spans)
+        edit.rows_of(s, most, mut rows)
+        for r in 0..rows.len() {
+            let end = if r + 1 < rows.len() { rows[r + 1] } else { s.len() }
+            l.code_row(s, rows[r], end, spans, Put { x: x + edge, y, w: cw, high, size, text: "", face: ui.FACE_MONO })
+            y += high
+        }
+    }
+    l.high = y + if last { edge } else { 0.0 }
+    l.slabs.push(Slab { x, y: l.pad, w: wide, h: l.high - l.pad, look: 0, radius: 8.0, edge: true })
+}
+
+/// The state of the colours at the first line of a part of code.
+fn lexer(d: edit.Doc, b: edit.Block, head: Option<u64>) -> syntax.Lexer {
+    let .Some(h) = head else { return syntax.start("") }
+    let s = d.line(h)
+    let at = edit.blanks(s, edit.quotes_of(s).1, 0).0
+    while at < s.len() && (s.byte(at) == '`' || s.byte(at) == '~') { at += 1 }
+    at = edit.blanks(s, at, 0).0
+    let to = at
+    while to < s.len() && edit.word_byte(s.byte(to)) { to += 1 }
+    let lex = syntax.start(s[at..to])
+    let none: Vec<syntax.Span> = []
+    // Far down in very long code the colours start afresh, so that no part takes long.
+    for i in edit.max(h + 1, edit.less(b.from, 2000))..b.from { syntax.lex_line(mut lex, d.line(i), mut none) }
+    lex
+}
+
+/// One row of code, a part for each colour. `like` holds the width of one letter.
+fn Laid.code_row(mut l: Laid, s: str, from: u64, to: u64, spans: Vec<syntax.Span>, like: Put) {
+    let at = from
+    let k: u64 = 0
+    while at < to {
+        while k < spans.len() && spans[k].end <= at { k += 1 }
+        let inside = k < spans.len() && spans[k].start <= at
+        let end = edit.min(to, if inside { spans[k].end } else if k < spans.len() { spans[k].start } else { to })
+        let col = edit.x_of(s, from, at, edit.Table {})
+        let wide = (edit.x_of(s, from, end, edit.Table {}) - col).to_f32() * like.w
+        let ink = if inside { edit.tone_code(spans[k].tone) } else { 0 }
+        l.puts.push(Put { x: like.x + col.to_f32() * like.w, w: wide, text: s[at..end].clone(), ink, ..like.clone() })
+        at = end
+    }
+}

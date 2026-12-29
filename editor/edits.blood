@@ -32,7 +32,7 @@ pub fn App.insert(mut a: App, text: str, last: Last) {
 pub fn App.paste(mut a: App, text: str) {
     let t = if text.contains("\r") { text.replace("\r\n", "\n").replace("\r", "\n") } else { text.clone() }
     if t.contains("\0") { t = t.replace("\0", "") }
-    if a.mode is .Find | .From | .To | .Line | .Name | .Open {
+    if a.mode is .Find | .From | .To | .Line | .Name | .Open | .Filter {
         let n = std.bytes.find_byte(t, 0, t.len(), '\n')
         let at = a.at
         a.bar_put(if a.all { 0 } else { at }, at, t[0..n])

@@ -7,10 +7,11 @@ pub fn App.mouse(mut a: App, kind: u8, button: u8, col: u64, row: u64, mods: u8,
     if kind == terminal.MOUSE_SCROLL_DOWN { a.scroll(true, 3); return }
     if kind == terminal.MOUSE_SCROLL_LEFT { if !a.wrap { a.left = less(a.left, 6) }; return }
     if kind == terminal.MOUSE_SCROLL_RIGHT { if !a.wrap || a.table.cut != 0 { a.left += 6 }; return }
-    if button != 0 || !(a.mode is .Edit | .Find) { return }
+    if button != 0 || !(a.mode is .Edit | .Find | .Filter) { return }
     if kind == terminal.MOUSE_PRESS {
         if row + 1 >= a.rows { return }
-        if a.mode is .Find { a.close_bar() }
+        if a.mode is .Find | .Filter { a.close_bar() }
+        if row < a.head() { a.sort_under(col); return }
         let p = a.place(col, row)
         let twice = p == a.click && now < a.click_ns + 400_000_000
         a.click = p

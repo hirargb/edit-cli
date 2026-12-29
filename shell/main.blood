@@ -17,12 +17,13 @@ and the words of DOC, DOCX, RTF and ODT files. A new name makes a new file.
 F1 in the editor shows the keys.
 "
 
-const VERSION: str = "edit 0.3.0\n"
+const VERSION: str = "edit 0.4.0\n"
 
 pub fn main() -> u8 {
     provide {
-        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost,
+        std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.ProcSys,
+        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+        std.tasks.PoolTasks,
     } { run(std.os.args()) }
 }
 
@@ -30,11 +31,11 @@ fn tell(s: str) -> u8 needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out(s)?; 0 } catch { std.sys.IoError { .. } => 1 }
 }
 
-fn wrong(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("edit: $why") }
+pub fn wrong(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("edit: $why") }
 
 fn run(args: Vec<str>) -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals,
-    terminal.HostSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost,
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Signals,
+    terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
     if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") { return tell(HELP) }
     if args.len() == 1 && args[0] == "--version" { return tell(VERSION) }
@@ -42,20 +43,20 @@ fn run(args: Vec<str>) -> u8 needs {
         wrong("one file at a time. `edit --help` shows how.")
         return 2
     }
-    if !asked.terminal && !asked.wait && !asked.inside { return launch(asked) }
+    if !asked.terminal { return launch(asked) }
     let seen = Seen {}
     let a = try { opened(asked, mut seen)? } catch { Refused { why } => {
-        if !asked.inside { wrong("${asked.file} did not open: $why."); return 1 }
-        // No terminal hears this one, so the window itself says it. The short name leaves room for the reason.
-        let none = App.new("", "", "")
-        none.say("${name_of(asked.file)} did not open: $why.", true)
-        none
+        wrong("${asked.file} did not open: $why.")
+        return 1
     } }
-    if asked.terminal { in_terminal(move a, move seen) } else { window(move a, seen) }
+    in_terminal(move a, move seen)
 }
 
-/// Starts the window as a program of its own, so the terminal is free at once and may close.
-fn launch(asked: Asked) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
+/// Opens the window as a program of its own, so the terminal is free at once and may close. With
+/// `--wait` the command lives as long as the window.
+fn launch(asked: Asked) -> u8 needs {
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.os.Libc,
+} {
     let args: Vec<str> = []
     if asked.line > 0 { args.push("+${asked.line}") }
     if asked.file != "" {
@@ -65,17 +66,20 @@ fn launch(asked: Asked) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, st
         } }
         args.push(asked.file.clone())
     }
-    if apart(args) { return 0 }
-    wrong("the window did not open.")
+    let there = if asked.wait { hand_over(args) } else { apart(args) }
+    if there { return 0 }
+    wrong("the window did not open. Its program $WINDOW must lie in the folder of `edit`; `edit -t` works without it.")
     1
 }
 
 /// The editor with the file that was asked for, at its line.
-fn opened(asked: Asked, mut seen: Seen) -> App needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+pub fn opened(asked: Asked, mut seen: Seen) -> App needs {
+    std.sys.Fs, std.sys.Process, std.tasks.Tasks,
+} fails { Refused } {
     if asked.file == "" { return App.new("", "", "") }
     let Opened { text, path, name, ask_name, note, seen: at } = open_file(asked.file)?
     seen = at
-    let a = App.new(move text, path, name)
+    let a = App.on(Doc.load(move text), path, name)
     a.ask_name = ask_name
     a.say(note, false)
     if asked.line > 0 { a.cur.line = min(asked.line, a.doc.lines) - 1 }

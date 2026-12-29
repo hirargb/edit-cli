@@ -1,0 +1,37 @@
+/// How the window program, which lies beside this one, is started.
+namespace edit
+
+const WINDOW: str = "edit-window"
+
+/// The path of the window program: in the folder of the program that runs now, links followed.
+fn window_path() -> Option<str> needs { std.sys.Fs, std.os.Libc } {
+    let own = try { std.os.self_path()? } catch { std.os.Errno { .. } => return .None }
+    let .Some(p) = std.bytes.rfind_byte(own, '/') else { return .None }
+    let path = "${own[0..p]}/$WINDOW"
+    if seen_of(path).there { .Some(path) } else { .None }
+}
+
+/// Starts a window that lives on without the terminal.
+pub fn apart(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process, std.os.Libc } {
+    let .Some(path) = window_path() else { return false }
+    let cmd = std.sys.command(path)
+    cmd.args = ["--inside"]
+    for s in args { cmd.args.push(s.clone()) }
+    let how = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true,
+    }
+    let child = try { std.sys.spawn_io(cmd, how)? } catch { std.sys.IoError { .. } => return false }
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => true,
+        .Err(std.sys.IoDetachError { child: left, .. }) => { std.sys.IoChild.abort(move left); false },
+    }
+}
+
+/// The window takes the place of this program, so whoever waits for the command waits for the
+/// window. An answer comes only when that did not work.
+fn hand_over(args: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.ProcSys, std.os.Libc } {
+    let .Some(path) = window_path() else { return false }
+    let argv: Vec<str> = [path.clone(), "--wait"]
+    for s in args { argv.push(s.clone()) }
+    try { std.sys.exec_replace(path, argv, std.sys.Env.snapshot())?; true } catch { std.os.Errno { .. } => false }
+}

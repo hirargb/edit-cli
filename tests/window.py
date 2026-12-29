@@ -148,6 +148,65 @@ def shows_a_table_and_edits_a_cell(t):
     same(t.read("a.csv").split("\n")[1], "Ada,X,12")
 
 @test
+def sorts_and_filters_a_table(t):
+    rows = [f"Person {i},Town {i % 7},{i * 37 % 101}" for i in range(1, 90)]
+    f = t.file("a.csv", "name,city,amount\n" + "\n".join(rows) + "\n")
+    # A click on the name of the third column, twice: the largest amount is the first row.
+    head = "down 225 39\nup 225 39\nwait 60\n"
+    t.go(head + t.shot("up") + "\n" + head + t.shot("down") + "\ntype X\nkey 0 c u\ntype town 3\nwait 60\n" + t.shot("filter")
+         + "\nkey 0 - enter\ntype Y\nkey 0 - esc\n" + OUT, f)
+    got = t.read("a.csv").split("\n")[1:-1]
+    by = sorted(range(89), key=lambda i: -int(rows[i].split(",")[2]))
+    first = next(i for i in by if "Town 3" in rows[i])
+    want = list(rows); want[by[0]] = "X" + want[by[0]]; want[first] = "Y" + want[first]
+    same("\n".join(got), "\n".join(want))
+
+PAGE = """# A page to read
+
+Some **strong** words, *slanted* ones, `code`, ~~gone~~ and a [link](https://a.b), which goes on so long that
+the row has to end somewhere and the next one starts below it.
+
+## Lists
+
+- one
+- two
+  - inside
+- [x] done
+- [ ] open
+
+3. three
+4. four
+
+> A quote that holds
+> two lines.
+
+```python
+def f(x):
+    return "text"  # note
+```
+
+| name | amount | side |
+|------|-------:|:----:|
+| a | 1 | b |
+| longer name | 1,000 | c |
+
+---
+
+![A picture](x.png)
+
+""" + "\n\n".join(f"Paragraph {i} of the page." for i in range(1, 60)) + "\n"
+
+@test
+def previews_markdown(t):
+    f = t.file("a.md", PAGE)
+    # Typing changes nothing in the preview. After a move to the end the text goes to the same place.
+    t.go("key 0 c t\nwait 80\n" + t.shot("page") + "\ntype no\nwait 40\n" + t.shot("told") + "\nkey 0 c down\nwait 60\n" + t.shot("end")
+         + "\nkey 0 c t\nwait 40\ntype X\n" + OUT, f)
+    got = t.read("a.md"); at = got.index("X")
+    same(got.replace("X", "", 1), PAGE)
+    assert got[at + 1:].startswith("Paragraph ") and 30 < int(got[at + 11:].split()[0]) < 59, got[at:at + 40]
+
+@test
 def saves_under_a_name(t):
     t.go("type hello\nkey 0 c s\n" + t.shot("name") + "\nkey 0 c a\ntype " + os.path.join(t.dir, "new.txt") + "\nkey 0 - enter\nwait 100\ntitle\nkey 0 c w\nwait 300")
     same(t.read("new.txt"), "hello")
