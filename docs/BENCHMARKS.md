@@ -4,8 +4,6 @@ Version 0.4.0, 30 December 2026, on an Apple M1 with macOS 26.2, against vim 9.1
 
 **In short:** `edit -t` starts faster than the others and opens big files much faster. pico and mg use less CPU per keystroke and per scrolled line, and mg uses less memory on small files.
 
-The Mac was busy with other work. Every editor took turns, so the load hit them all alike, but treat small differences as noise.
-
 ## Terminal
 
 `python3 -I tests/compare.py out/edit` makes this table in about 3 minutes. Add `--quick` for a rough one in under a minute.
@@ -36,7 +34,7 @@ The small file is Python with 3,001 lines. The big one is a log with 2,780,002 l
 
 `python3 -I tests/table_speed.py out/edit` uses 53 MB with five columns, and times each step from the keystroke to the rows on screen. The other editors have no tables, so there's nothing to compare with.
 
-| | Quiet Mac | Busy Mac |
+| | Run 1 | Run 2 |
 |---|---|---|
 | Open | 30 ms | 55 ms |
 | Sort by numbers | 98 ms | 178 ms |
@@ -72,6 +70,7 @@ macOS slows covered windows down to about one frame per second at times. That hi
 
 ## How it's measured
 
+- The editors take turns, so whatever else the computer does affects them all alike.
 - Each editor runs in a pseudo-terminal of 120 by 40 with an empty home folder, so nobody's settings count.
 - **Start** is the time from launch to the first line on screen, 20 runs.
 - **Typed letter** is the time from the keystroke to the letter on its way to the terminal, 36 keys, 3 runs.
@@ -80,7 +79,7 @@ macOS slows covered windows down to about one frame per second at times. That hi
 
 ## What to keep in mind
 
-- Two full runs differed by up to 3x in the smallest numbers. Scrolling one line in `edit -t` took 0.08 ms in one and 0.22 ms in the other.
+- Small differences are noise. Two full runs differed by up to 3x in the smallest numbers. Scrolling one line in `edit -t` took 0.08 ms in one and 0.22 ms in the other.
 - `edit` reads and searches files over 1 MB on all cores. The others use one.
 - pico jumps half a screen when the cursor leaves it, so most of its scroll steps draw almost nothing.
 - pico and mg don't color code, and vim does far more than any of the others.

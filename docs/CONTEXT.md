@@ -58,7 +58,7 @@ All of this is from 29 and 30 December 2026.
 **Building and measuring**
 
 - Two builds at once stop each other with "superseded by a newer owner". Run them one after the other.
-- `blood bench` counts instructions, which don't change on a busy Mac. Wall time does. It refuses functions that `need` a service.
+- `blood bench` counts instructions, which stay the same from run to run. Wall time doesn't. It refuses functions that `need` a service.
 - Compare programs in turns and by CPU time.
 - Attach a sampler after the first frame. During the start it stops the program in the loader.
 - macOS redraws a covered window about once a second, so test pictures come from the last frame we drew.

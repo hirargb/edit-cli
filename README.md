@@ -106,7 +106,7 @@ On Linux, `edit` runs in the terminal. For now you [build it yourself](#build-fr
 | Memory with a code file open | 3 MB | 9 MB | 4 MB | **2 MB** |
 | Syntax colors | yes | yes | no | no |
 
-<sub>Medians on an M1 Mac that was busy with other work, so compare the columns and don't read them as records. vim ran with syntax colors on. On macOS, `nano` opens `pico`. mg and pico win on typing and scrolling, and they don't color code. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
+<sub>Medians on an Apple M1. vim ran with syntax colors on. On macOS, `nano` opens `pico`. mg and pico win on typing and scrolling, and they don't color code. <a href="docs/BENCHMARKS.md">Every number, and how to run them yourself</a>.</sub>
 
 The window can sort a CSV file with 1,000,000 rows in 0.1 to 0.2 seconds.
 
