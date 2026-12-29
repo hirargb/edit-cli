@@ -67,6 +67,8 @@ Processor time in the live window: 200 keys 860 to 510 ms, 200 turns of the whee
 
 Tests: 35 of the code, 37 of the terminal, 26 of the window. `tools/bench.sh` and `tests/start_speed.py` are new.
 
+Soak of 29 Dec 2026, `tests/soak.py`: 1,000 cycles (2,000 frames) in each of four windows. Memory went from about 102 to 80 MB and did not grow; 58 MB after 25 s at rest. Processor time for a frame, before and after: scroll 6.3 and 3.4 ms, travel through 20,000 lines 11.9 and 3.5, cursor 5.9 and 4.0, typing 5.5 and 4.0. No frame is drawn once the cursor has stopped its blink. `leaks` finds one block of 1,792 bytes in the old and the new program alike. In a covered window macOS holds back a picture for about a second at times; that is not our work.
+
 ## Not tested
 
 The window in front of the user as in normal use (trackpad, own keyboard), the real clipboard, composing with a real input method, VoiceOver, and a log-out with unsaved text.

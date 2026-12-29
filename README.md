@@ -19,6 +19,7 @@ Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
     tools/test.sh                                all tests on out/edit: code, terminal, window
     tools/bench.sh                               the work in a key, a scroll, a search and a frame
     python3 -I tests/start_speed.py out/edit     a start with a 200 MB file, as `edit FILE` does it
+    python3 -I tests/soak.py out/edit            1,000 cycles of scroll, redraw and typing: memory and processor time
     python3 -I tests/window_speed.py out/edit    the window: start, key to frame, memory
     python3 -I tests/speed.py 'out/edit -t'      the same for the terminal version
     cp out/edit ~/.local/bin/edit.new && mv ~/.local/bin/edit.new ~/.local/bin/edit    installs it
