@@ -42,16 +42,23 @@ jobs:
           mkdir -p "$HOME/.blood/bin" && ln -s "$blood" "$HOME/.blood/bin/blood"
           "$HOME/.blood/bin/blood" --version
 
+      # package.lock names the commit and the hash of each package, and it must stay as it is.
+      - name: Packages
+        run: |
+          "$HOME/.blood/bin/blood" pkg fetch
+          git diff --exit-code package.lock
+
       - name: Standard and code tests
         run: tools/check.sh
 
       - name: Build
+        id: build
         run: tools/build.sh
 
       - name: Terminal tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tests/real.py out/edit
 
       - name: Window tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tests/window.py out/edit
