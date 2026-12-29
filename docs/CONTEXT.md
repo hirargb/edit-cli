@@ -12,6 +12,10 @@
 8. "now let's add more features to it, did we add test cases etc" (branch `features`; the user named no feature, so the five below were our choice)
 9. "need to improve the code quality to this level https://github.com/pingdotgg/t3code" (same branch)
 10. "yes" (30 Dec 2026) to a GitHub repo with automatic checks, then "username is hirargb" "make it public" and "rename it edit-cli": `hirargb/edit-cli`. The command is still `edit`.
+11. "write a readme by looking at other top repo's read me", then the repo of `context-dot-dev/blood-browser` as an example. From it: one claim under the picture, a line of links, a table of benchmarks with its small print, "Good to know" for the limits.
+12. "add ruleset, protect the branch for force push to main": the ruleset "Protect main" refuses a force push and a deletion, for everyone.
+13. "add ci/cd using another [...] session's help" (`insanely-fast-ci`). Its test runner is for Workers and does not fit. Its advice is in the decisions below.
+14. "do benchmark testing with other editors", "similar capability editors not full fleged ones, that will be unfair": `tests/compare.py`, with vim, pico and mg, because they come with macOS. Nothing was installed for it.
 
 ## Decisions
 
@@ -27,7 +31,8 @@
 - **Replace asks when Tab or "One at a time" is chosen;** Return still replaces all. The round starts at the cursor, goes round the end and meets each match once, also when the new text holds the old word.
 - **Brackets are counted by their own kind and by the colours,** so those in quotes and remarks do not count.
 - **One lint exception:** `large_copy_struct`, for `Ink` (72 bytes, the limit is 64). It is the state of the colours at a line and is copied on purpose.
-- **The checks on GitHub** run on macOS, because the window and the clipboard need it. They run for a pull request and for `main`, with rights to read only.
+- **The checks on GitHub** run on macOS, because the window and the clipboard need it. They run for a pull request and for `main`, with rights to read only. One job, because each more would load the compiler again and wait for a Mac of its own; that queue took over 15 minutes on 30 Dec 2026, and GitHub then gave the job up.
+- **A release is made by a tag** (`release.yml`): the tag must be on `main` and name the version in the code; `ci.yml` builds and tests; the job that may write gets that same file, checks its SHA-256 and runs no code of the project. No cache, no machine of our own, since the repo takes pull requests from anyone. The program is not signed by an Apple developer, so a browser download meets a warning of macOS.
 - **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, changes go through a pull request once its checks pass.
 
 ## Where it is

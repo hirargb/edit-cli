@@ -5,7 +5,7 @@ Run `blood check` and `blood test` after edits (both auto-sync disk).
 ## This project
 
 - Read `docs/CONTEXT.md` first: the user's words, the decisions, the lessons on Blood and the open questions. Write each new direction there the same day.
-- `edit` opens a text in a window of its own (the user, 29 Dec 2026: "it should be an UI not cli based but UI opens using cli"); `-t` stays in the terminal. `README.md` has the parts, the tests and the limits.
+- `edit` opens a text in a window of its own (the user, 29 Dec 2026: "it should be an UI not cli based but UI opens using cli"); `-t` stays in the terminal. `README.md` is for people who use it, `CONTRIBUTING.md` has the parts and the tests, `docs/BENCHMARKS.md` the comparison with other editors.
 - The compiler is pinned to 0.0.25 in `package.blood`. Libraries come only from Blood's own repo: `terminal`, `syntax`, `ui`, `ui.app` and `ui.tokens`.
 - `editor/` stays free of disk, terminal and window, so each key can be tested. Add a test with each new key, and see it fail once.
 - `tools/check.sh` must say "good" before a commit: no lint finding, no line over 120 characters, no file over 300 lines, tests pass.
