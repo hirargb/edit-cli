@@ -1,0 +1,25 @@
+namespace edit
+
+fn puts(linux: bool, wayland: str, x11: str) -> str {
+    match clip_tools(linux, wayland, x11) { .Some(t) => t.put.clone(), .None => "the terminal" }
+}
+
+test "each screen has its own clipboard, and ssh to Linux leaves it to the terminal" {
+    assert puts(false, "", "") == "LC_ALL=en_US.UTF-8 pbcopy"
+    assert puts(false, "wayland-0", ":0") == "LC_ALL=en_US.UTF-8 pbcopy"
+    assert puts(true, "wayland-0", ":0") == "wl-copy"
+    assert puts(true, "", ":0") == "xclip -selection clipboard -in"
+    assert puts(true, "", "") == "the terminal"
+}
+
+test "the help of Linux speaks of no window" {
+    assert help(false).contains("  -t, --terminal") && help(false).contains("instead of a window")
+    assert !help(true).contains("window") && help(true).contains("Usage: edit [options]")
+    assert help(true).contains("pandoc") && !help(false).contains("pandoc")
+}
+
+test "documents are read by the tool of the system" {
+    assert reader_of(false, "/a.doc").args[0] == "-convert"
+    let c = reader_of(true, "/a.docx")
+    assert c.program.contains("pandoc") || c.args.contains("pandoc")
+}

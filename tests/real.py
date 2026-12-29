@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Drives the built program in a pseudo-terminal, as a person would.
 Run: python3 -I tests/real.py <path of the edit program>
-The clipboard tests use macOS's separate `ruler` pasteboard, so the real one stays as it is."""
-import os,sys,stat,shutil,subprocess,tempfile,time,signal,random
+The clipboard tests use the separate `ruler` pasteboard of macOS, or a stand-in on Linux, so the real one
+stays as it is."""
+import os,sys,stat,shutil,subprocess,tempfile,time,signal,random,base64
 sys.dont_write_bytecode=True
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from term import Term
 E=os.path.abspath(sys.argv[1]); D=tempfile.mkdtemp(prefix='edit-test-'); os.chdir(D)
 D=os.getcwd()
-good=bad=0
+good=bad=0; LINUX=sys.platform=='linux'
 def ok(name,cond,more=''):
     """Counts a check. One that is given as a function may become true a little later, on a busy Mac."""
     global good,bad
@@ -63,8 +64,16 @@ t=go(); t.send('abc').send(C('s')).send('a.txt\r',0.2); ok('a new text asks befo
 t.send('n').send(C('s')).send('sub/no.txt\r',0.2); ok('a save that fails says so',lambda: 'Not saved: there is no such folder' in t.show(),lambda: t.show())
 t.send(C('s')).send('b.py\r',0.2); ok('and then under a new name',lambda: os.path.exists('b.py') and read('b.py')==b'abc',lambda: t.show()); t.send(C('q')); t.end()
 
-write('w.html','<p>Letter from Jos\u00e9</p><p>Second line</p>'.encode('utf-16')); subprocess.run(['/usr/bin/textutil','-convert','docx','w.html','-output','w.docx'],check=True); subprocess.run(['/usr/bin/textutil','-convert','doc','w.html','-output','w.doc'],check=True)
-for f in ('w.docx','w.doc'):
+docs=('w.docx','w.doc')
+write('w.html','<p>Letter from Jos\u00e9</p><p>Second line</p>'.encode('utf-16')); 
+if LINUX:
+    write('no.docx','x'); bare=os.path.join(D,'bare'); os.mkdir(bare)
+    p=subprocess.run([E,'no.docx'],capture_output=True,text=True,env={'PATH':bare}); ok('a document without pandoc is refused with the reason',p.returncode==1 and 'it needs pandoc' in p.stderr,p.stderr)
+    docs=('w.docx',) if shutil.which('pandoc') else (); print('note  pandoc is',shutil.which('pandoc') or 'not here, so no document is read')
+    if docs: write('w.md','Letter from Jos\u00e9\n\nSecond line\n'); subprocess.run(['pandoc','w.md','-o','w.docx'],check=True)
+else:
+    for kind in ('docx','doc'): subprocess.run(['/usr/bin/textutil','-convert',kind,'w.html','-output','w.'+kind],check=True)
+for f in docs:
     was=read(f); t=go(f)
     for _ in range(40):  # the converter of macOS is slow on a busy Mac
         if 'Second line' in t.show(): break
@@ -81,10 +90,18 @@ for n,why in (('.','it is a folder'),('no/x.txt','no such folder')):
     p=subprocess.run([E,'-t',n],capture_output=True,text=True); ok(f'{n} is refused',p.returncode==1 and why in p.stderr,p.stderr)
 
 fake=os.path.join(D,'bin'); os.mkdir(fake)
-for n in ('pbcopy','pbpaste'): write(f'bin/{n}',f'#!/bin/sh\nexec /usr/bin/{n} -pboard ruler\n'); os.chmod(f'bin/{n}',0o755)
-env={'PATH':fake+':'+os.environ['PATH']}
+# The stand-in for wl-copy leaves a process behind, as the real one does, and that must not hold up the editor.
+tools={'wl-copy':f'cat > {D}/board; sleep 20 &','wl-paste':f'cat {D}/board'} if LINUX else {n:f'exec /usr/bin/{n} -pboard ruler' for n in ('pbcopy','pbpaste')}
+for n,does in tools.items(): write(f'bin/{n}',f'#!/bin/sh\n{does}\n'); os.chmod(f'bin/{n}',0o755)
+env={'PATH':fake+':'+os.environ['PATH'],'WAYLAND_DISPLAY':'test'}
 write('c.txt','日本 "$HOME" `x` é\nnext\n'); t=go('c.txt',env=env); t.send(b'\x1b[1;2B').send(C('c'),0.3).send(b'\x1b[1;5F').send(C('v'),0.3).send(C('s'),0.2); t.send(C('q')); t.end()
 ok('copy and paste keep every sign',lambda: read('c.txt').decode()=='日本 "$HOME" `x` é\nnext\n日本 "$HOME" `x` é\n',lambda: read('c.txt').decode())
+if LINUX:
+    ok('the copy reached the clipboard of the screen',lambda: read('board').decode()=='日本 "$HOME" `x` é\n')
+    write('s.txt','over ssh é\n'); t=go('s.txt',env={'WAYLAND_DISPLAY':'','DISPLAY':''}); t.send(b'\x1b[1;2B').send(C('c'),0.3)
+    ok('without a screen the terminal gets the copy',lambda: b'\x1b]52;c;'+base64.b64encode('over ssh é\n'.encode()) in t.raw,lambda: t.raw[-300:])
+    t.send(b'\x1b[1;5F').send(C('v'),0.3).send(C('s'),0.2); ok('and the editor can paste it',lambda: read('s.txt').decode()=='over ssh é\nover ssh é\n',lambda: read('s.txt')); t.send(C('q')); t.end()
+    t=Term([E,'s.txt'],80,24,None,D); t.read(0.25); ok('it opens in the terminal without -t',lambda: 'over ssh' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
 ok('the clipboard file is gone',lambda: not [f for f in os.listdir(os.environ.get('TMPDIR','/tmp')) if f.startswith('edit-clip-')])
 
 big=('é日 line of a large paste\r'*200000).encode(); t=go('p.txt'); t0=time.time(); t.send(b'\x1b[200~'+big+b'\x1b[201~',0.4); el=time.time()-t0; t.send(C('s'),0.6).send(C('q')); t.end()
@@ -124,7 +141,7 @@ ok('Alt S sorts a table by the column of the cursor',lambda: order()==['c','a','
 t.send('\x1bs',0.2); ok('and once more turns it round',lambda: order()==['ab','b','a','c'],lambda: t.show())
 t.send(C('u')).send('a',0.2); ok('a filter shows only some rows',lambda: '2 of 4 rows' in t.show() and [l.split()[1] for l in t.show().split('\n')[1:3]]==['ab','a'],lambda: t.show())
 t.send('\r').send('Z').send('\x1b',0.2).send(C('s'),0.2); ok('the file keeps its order',lambda: read('t.csv')==b'name,n\nb,10\na,9\nc,-2\nab,Zx\n',lambda: read('t.csv')); t.send(C('q')); t.end()
-write('m.md','# a\n'); t=go('m.md'); t.send(C('t')); ok('the terminal says where the preview is',lambda: 'preview of Markdown is in the window' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
+write('m.md','# a\n'); t=go('m.md'); t.send(C('t')); ok('the terminal says that it has no preview',lambda: 'no preview in the terminal' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
 
 a=b'A'*3_000_000+b'\n'; b=b'B'+a; write('k.txt',a); whole=0; random.seed(3)
 for i in range(12):

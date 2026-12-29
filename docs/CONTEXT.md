@@ -22,6 +22,7 @@
 18. "our readme language is very sloppy check theirs" (`blood-browser`): the README is written anew in plain, short, usual English, with a picture of the table and one of the preview.
 19. "Written in Blood tag add as well": a badge in the README.
 20. "did we add --help etc or -h and other items": `-h` was there; `-v`, `--` and a refusal of unknown options are new.
+21. "now build it for linux, use our ssh instances to test on linux etc" (30 Dec 2026, branch `linux`, version 0.5.0).
 
 ## Decisions
 
@@ -50,6 +51,10 @@
 - **Each check packs the program and installs it with Homebrew on GitHub's Mac,** so a fault in the pack shows before a release. `tools/release.sh` looks whether `main` is ready and asks a person to type the version; `--rehearse` runs all of it and publishes nothing.
 - **Homebrew takes the formula from this repo** (`Formula/`), not from a repo `homebrew-tap`. Another repo would need a key with the right to write there. The formula is written after the release, because it holds the checksum of the pack.
 - **0.4.0 was built, tested and published from the user's Mac** ("build here in that case", 30 Dec 2026), because GitHub had no free Mac. The tag stands on a commit of the branch `release-flow`. `release.yml` refuses that tag, so its run is red. Later versions go through `tools/release.sh`.
+- **Linux has the terminal version only.** The window library of Blood can open windows there, but it needs `wgpu-native`, which is not from Blood's repo, Clang 19 and the development packages of seven libraries. That is a decision for the user. So `edit FILE` opens in the terminal on Linux, with or without `-t`.
+- **One static file for Linux** (musl, `BLOOD_CPU=generic`), built on GitHub for x64 and arm64. It needs nothing of the system and runs on processors without AVX2.
+- **A copy on Linux** goes to `wl-copy` or `xclip`. Without a screen, as over ssh, the terminal gets it (OSC 52), since the clipboard that counts is on the other side. A paste from there comes with the paste key of the terminal; Ctrl V pastes what was copied in `edit`.
+- **Documents on Linux** need `pandoc`, which reads DOCX, RTF and ODT and not DOC. Nothing is installed for it.
 - **An unknown option is refused.** Before, `edit --nope` opened a window for a new file with that name.
 - **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, changes go through a pull request once its checks pass.
 

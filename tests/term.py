@@ -98,6 +98,6 @@ class Term:
         t=time.time()
         while time.time()-t<wait:
             p,st=os.waitpid(s.pid,os.WNOHANG)
-            if p: return os.waitstatus_to_exitcode(st)
+            if p: return (-os.WTERMSIG(st) if os.WIFSIGNALED(st) else os.WEXITSTATUS(st))
             s.read(0.01)
         os.kill(s.pid,signal.SIGKILL); os.waitpid(s.pid,0); return 'did not leave'

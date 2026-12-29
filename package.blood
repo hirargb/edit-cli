@@ -1,7 +1,7 @@
 /// The text, the editor, the terminal and the command.
 Package {
     name: "edit"
-    version: "0.4.0"
+    version: "0.5.0"
     entry: "edit.main"
     caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty]
     ffi: Ffi {}

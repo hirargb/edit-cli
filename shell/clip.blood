@@ -1,12 +1,34 @@
-/// The clipboard of the Mac, for the terminal version. The window asks the system itself.
+/// The clipboard for the terminal version. The window asks the system itself.
 namespace edit
 
 const PATIENCE_NS: u64 = 5_000_000_000
 
-/// The text of the clipboard, or nothing when macOS does not give it.
-pub fn clip_read() -> Option<str> needs { std.sys.Process } {
-    let cmd = std.sys.command("/usr/bin/env")
-    cmd.args = ["LC_ALL=en_US.UTF-8", "pbpaste"]
+/// The programs that put text into the clipboard and take it out, as the shell runs them.
+struct ClipTools { put: str, take: str }
+
+const MAC_CLIP: ClipTools = ClipTools { put: "LC_ALL=en_US.UTF-8 pbcopy", take: "LC_ALL=en_US.UTF-8 pbpaste" }
+
+pub fn on_linux() -> bool { std.os.target() is .Linux }
+
+/// Linux has a clipboard for each kind of screen, and none at all over ssh.
+fn clip_tools(linux: bool, wayland: str, x11: str) -> Option<ClipTools> {
+    if !linux { return .Some(MAC_CLIP) }
+    if wayland != "" { return .Some(ClipTools { put: "wl-copy", take: "wl-paste --no-newline" }) }
+    if x11 != "" {
+        return .Some(ClipTools { put: "xclip -selection clipboard -in", take: "xclip -selection clipboard -out" })
+    }
+    .None
+}
+
+fn clip_here() -> Option<ClipTools> needs { std.sys.Env } {
+    clip_tools(on_linux(), std.sys.Env.var("WAYLAND_DISPLAY") ?? "", std.sys.Env.var("DISPLAY") ?? "")
+}
+
+/// The text of the clipboard, or nothing when the system does not give it.
+pub fn clip_read() -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let .Some(tools) = clip_here() else { return .None }
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", tools.take.clone()]
     cmd.timeout_ns = PATIENCE_NS
     try { .Some(std.sys.Process.run(cmd)?.stdout.clone()) } catch {
         std.sys.IoError { .. } => .None,
@@ -14,17 +36,27 @@ pub fn clip_read() -> Option<str> needs { std.sys.Process } {
     }
 }
 
-/// Gives text to the clipboard, by way of a file in the user's own temporary folder. What went
-/// wrong comes back.
-pub fn clip_write(text: str) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
-    let dir = std.sys.Env.var("TMPDIR") ?? "/tmp"
+/// How a copy ended.
+pub enum Copied {
+    Done,
+    /// No clipboard here took it. The terminal may, since it stands in front of the person.
+    AskTerminal,
+    /// It is copied or not, but the person must know something.
+    Told(str),
+}
+
+/// Gives text to the clipboard, by way of a file in the user's own temporary folder.
+pub fn clip_write(text: str) -> Copied needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.os.Libc } {
+    let .Some(tools) = clip_here() else { return .AskTerminal }
+    let dir = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("XDG_RUNTIME_DIR") ?? "/tmp"
     let path = "$dir/edit-clip-${std.sys.Process.pid()}"
     let there = try { std.os.replace_file_bytes_with_mode(path, text, .RenameOnly, 384)?; true } catch {
         std.os.Errno { .. } => false
     }
-    if !there { return .Some("The text did not reach the clipboard: $dir takes no file.") }
+    if !there { return .Told("The text did not reach the clipboard: $dir takes no file.") }
     let cmd = std.sys.command("/bin/sh")
-    cmd.args = ["-c", "LC_ALL=en_US.UTF-8 pbcopy < \"$$1\"", "sh", path.clone()]
+    // The tools of Linux live on to serve the clipboard, so they must not hold our pipes.
+    cmd.args = ["-c", "${tools.put} < \"$$1\" > /dev/null 2>&1", "sh", path.clone()]
     cmd.timeout_ns = PATIENCE_NS
     let done = try { let _ = std.sys.Process.run(cmd)?; true } catch {
         std.sys.IoError { .. } => false,
@@ -32,6 +64,6 @@ pub fn clip_write(text: str) -> Option<str> needs { std.sys.Process, std.sys.Fs,
     }
     let gone = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
     // The text may be private, so a copy that stays behind is told.
-    if !gone { return .Some("A copy of the text stayed in $path") }
-    if done { .None } else { .Some("The clipboard of the Mac did not take it.") }
+    if !gone { return .Told("A copy of the text stayed in $path") }
+    if done { .Done } else if on_linux() { .AskTerminal } else { .Told("The clipboard did not take the text.") }
 }

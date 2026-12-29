@@ -6,24 +6,38 @@ set -e
 cd "${0:A:h}/.."
 stop() { print -u2 "brew: $1"; exit 1 }
 version=$(sed -n 's/.*version: "\(.*\)".*/\1/p' package.blood | head -1)
-pack=edit-$version-macos-arm64.tar.gz
+systems=(macos-arm64 linux-x64 linux-arm64)
 
-# Both programs go into one folder, because `edit` starts the `edit-window` beside it.
-formula() { # address, checksum
+# On a Mac both programs go into one folder, because `edit` starts the `edit-window` beside it.
+formula() { # address of the packs, checksum of each system in the order above
     cat <<RUBY
 class EditCli < Formula
-  desc "Small, fast text editor with a window and a terminal mode"
+  desc "Small, fast text editor for the terminal, with a window on macOS"
   homepage "https://github.com/hirargb/edit-cli"
-  url "$1"
   version "$version"
-  sha256 "$2"
   license "MIT"
 
-  depends_on arch: :arm64
-  depends_on macos: :sequoia
+  on_macos do
+    depends_on arch: :arm64
+    depends_on macos: :sequoia
+    url "$1/edit-$version-macos-arm64.tar.gz"
+    sha256 "$2"
+  end
+
+  on_linux do
+    on_intel do
+      url "$1/edit-$version-linux-x64.tar.gz"
+      sha256 "$3"
+    end
+    on_arm do
+      url "$1/edit-$version-linux-arm64.tar.gz"
+      sha256 "$4"
+    end
+  end
 
   def install
-    bin.install "edit", "edit-window"
+    bin.install "edit"
+    bin.install "edit-window" if OS.mac?
     doc.install "BLOOD-LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"
   end
 
@@ -39,7 +53,8 @@ if [[ $1 == --try ]]; then
     [[ $CI == true ]] || stop "--try installs a program, so it runs on GitHub only"
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
     brew tap-new --no-git try/edit > /dev/null
-    formula "file://$PWD/out/pack/$pack" $(sum out/pack/$pack) > "$(brew --repository try/edit)/Formula/edit-cli.rb"
+    # Only the pack of this Mac is here; the other two sums are never looked at.
+    formula "file://$PWD/out/pack" $(sum out/pack/edit-$version-macos-arm64.tar.gz) ${(l:64::0:)} ${(l:64::0:)} > "$(brew --repository try/edit)/Formula/edit-cli.rb"
     # Homebrew 7 loads a formula from outside its own collection only when somebody trusts it.
     if brew trust --help > /dev/null 2>&1; then brew trust --formula try/edit/edit-cli; fi
     brew install --formula try/edit/edit-cli
@@ -52,8 +67,14 @@ fi
 
 new=$(mktemp -d)
 trap 'rm -r $new' EXIT
-gh release download v$version -R hirargb/edit-cli -D $new -p $pack -p $pack.sha256 || stop "there is no release v$version"
-(cd $new && shasum -a 256 --check --quiet $pack.sha256) || stop "the pack does not fit its checksum"
+gh release download v$version -R hirargb/edit-cli -D $new -p '*.tar.gz' -p '*.sha256' || stop "there is no release v$version"
+sums=()
+for system in $systems; do
+    pack=edit-$version-$system.tar.gz
+    [[ -f $new/$pack ]] || stop "the release has no $pack"
+    (cd $new && shasum -a 256 --check --quiet $pack.sha256) || stop "$pack does not fit its checksum"
+    sums+=$(sum $new/$pack)
+done
 mkdir -p Formula
-formula "https://github.com/hirargb/edit-cli/releases/download/v$version/$pack" $(sum $new/$pack) > Formula/edit-cli.rb
+formula "https://github.com/hirargb/edit-cli/releases/download/v$version" $sums > Formula/edit-cli.rb
 print "Formula/edit-cli.rb installs $version now. Merge it to main."
