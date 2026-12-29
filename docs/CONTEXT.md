@@ -49,7 +49,7 @@ Written 29 Dec 2026, when the project moved here from `~/sustain/edit`. It was b
 - Tests on the installed program: 30 code tests, 37 terminal checks, 24 window cases. The two checks of `w.docx` and `w.doc` failed at times on a busy Mac, because they gave the macOS converter only 0.25 s; now they wait for the words, 10 s at most.
 - Speed on a busy M1. Window: about 0.4 s for a small file and 0.5 to 0.7 s for 200 MB; a key to its frame about 18 ms; memory about 70 and 260 MB. Terminal: 3 to 5 ms for a small file, about 0.1 s for 200 MB.
 
-## Speed work of 29 Dec 2026 (branch `faster`, not installed yet)
+## Speed work of 29 Dec 2026 (branch `faster`, installed the same day)
 
 What was slow: `Doc.line` counted line ends from the start of a chunk of 1,024 lines at every call, hundreds of times a frame; the colours read up to 127 lines above the view twice a frame; the command read the whole file and then the window read it again; every move of the pointer drew a frame.
 
