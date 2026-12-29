@@ -49,6 +49,7 @@
 - **A release is made by a tag** (`release.yml`): the tag must be on `main` and name the version in the code; `ci.yml` builds and tests; the job that may write gets that same file, checks its SHA-256 and runs no code of the project. No cache, no machine of our own, since the repo takes pull requests from anyone. The program is not signed by an Apple developer, so a browser download meets a warning of macOS.
 - **Each check packs the program and installs it with Homebrew on GitHub's Mac,** so a fault in the pack shows before a release. `tools/release.sh` looks whether `main` is ready and asks a person to type the version; `--rehearse` runs all of it and publishes nothing.
 - **Homebrew takes the formula from this repo** (`Formula/`), not from a repo `homebrew-tap`. Another repo would need a key with the right to write there. The formula is written after the release, because it holds the checksum of the pack.
+- **0.4.0 was built, tested and published from the user's Mac** ("build here in that case", 30 Dec 2026), because GitHub had no free Mac. The tag stands on a commit of the branch `release-flow`. `release.yml` refuses that tag, so its run is red. Later versions go through `tools/release.sh`.
 - **An unknown option is refused.** Before, `edit --nope` opened a window for a new file with that name.
 - **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, changes go through a pull request once its checks pass.
 

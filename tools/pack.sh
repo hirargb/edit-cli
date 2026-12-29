@@ -19,8 +19,9 @@ cp out/edit out/edit-window README.md LICENSE out/pack/$name/
 cp $from/LICENSE out/pack/$name/BLOOD-LICENSE
 cp $from/THIRD-PARTY-NOTICES.md $from/UNICODE-LICENSE.txt out/pack/$name/
 cd out/pack
-# Without this, tar of macOS adds a hidden file for each file that has attributes.
-COPYFILE_DISABLE=1 tar -czf $name.tar.gz $name && rm -r $name
+# Without COPYFILE_DISABLE, tar of macOS adds a hidden file for each file that has attributes. The owner
+# is left out, or the pack tells everyone the name of the account that made it.
+COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname '' --gname '' -czf $name.tar.gz $name && rm -r $name
 shasum -a 256 $name.tar.gz > $name.tar.gz.sha256
 
 try=$(mktemp -d)

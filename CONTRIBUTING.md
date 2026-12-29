@@ -8,7 +8,7 @@ Open an issue with `edit --version`, your macOS version, whether it was the wind
 
 ## Build and test
 
-Build as in the [README](README.md#quickstart). These need no other package:
+Build as in the [README](README.md#build-from-source). These need no other package:
 
 ```sh
 tools/check.sh                               # compile, lint, line and file length, code tests
@@ -56,4 +56,4 @@ A test file stands beside what it tests. `window/bench.blood` and `window/bench_
 
 GitHub then runs all tests again, and puts the programs that passed them into a release with their SHA-256. `tools/pack.sh` makes the same pack on your Mac.
 
-4. When the release is there, run `tools/brew.sh`. It writes `Formula/edit-cli.rb` for the new version. Merge that, and Homebrew installs it.
+4. When the release is there, run `tools/brew.sh`. It writes `Formula/edit-cli.rb` for the new version. Set the version in the download commands of the README too. Merge that, and Homebrew installs it.

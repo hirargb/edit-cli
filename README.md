@@ -30,16 +30,26 @@
 
 ## Quickstart
 
-You need a Mac with Apple silicon, macOS 15 or later, and the Xcode Command Line Tools.
+You need a Mac with Apple silicon and macOS 15 or later.
 
-[Install Blood](https://github.com/anomalyco/blood#install), then build `edit`:
+**Homebrew**
 
 ```sh
-blood toolchain install 0.0.25
-git clone https://github.com/hirargb/edit-cli && cd edit-cli
-blood pkg fetch && tools/build.sh
-mkdir -p ~/.local/bin && cp out/edit out/edit-window ~/.local/bin/
+brew tap hirargb/edit-cli https://github.com/hirargb/edit-cli
+brew trust --formula hirargb/edit-cli/edit-cli
+brew install edit-cli
 ```
+
+Homebrew 7 asks for the second line, because the formula is not in its own collection.
+
+**Without Homebrew**
+
+```sh
+curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.4.0/edit-0.4.0-macos-arm64.tar.gz | tar -xz
+mkdir -p ~/.local/bin && cp edit-0.4.0-macos-arm64/edit* ~/.local/bin/
+```
+
+If your shell can't find `edit` after that, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new terminal.
 
 Open a file in a window:
 
@@ -52,8 +62,6 @@ Or stay in the terminal:
 ```sh
 edit -t notes.md
 ```
-
-If your shell can't find `edit`, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new terminal.
 
 ## What it's for
 
@@ -139,6 +147,7 @@ In the terminal, most of these use Ctrl instead of Cmd. Ctrl Q quits, Ctrl G goe
 
 It's early. Not there yet:
 
+- **An Apple signature.** macOS warns you if you download `edit` with a browser. The commands above don't cause that.
 - **Other systems.** There is no build for Intel Macs, Linux or Windows.
 - **Tabs, split views, plugins and settings.** Each file gets its own window.
 - **Images and links in the Markdown preview.** You see an image's description instead, and links don't open. The terminal has no preview.
@@ -147,6 +156,18 @@ It's early. Not there yet:
 - **Colors on very long lines.** Lines over 20,000 bytes are plain.
 
 If a file changed on disk while you had it open, `edit` asks before it saves over it. Saving replaces the file with a new one, so Finder tags and hard links are lost.
+
+## Build from source
+
+You need the Xcode Command Line Tools and [Blood](https://github.com/anomalyco/blood#install).
+
+```sh
+blood toolchain install 0.0.25
+git clone https://github.com/hirargb/edit-cli && cd edit-cli
+blood pkg fetch && tools/build.sh
+```
+
+The two programs are then in `out/`. Keep them in one folder.
 
 ## Docs
 
