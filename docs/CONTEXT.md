@@ -1,20 +1,17 @@
 # Context of `edit`
 
-Written 29 Dec 2026, when the project moved here from `~/sustain/edit`. It was built in a Claude Code session of the video editor project.
-
 ## What the user asked, in their words (all 29 Dec 2026)
 
 1. "build me a tiny edit cli in blood lang which when I call edit it opens an ultra fast text editor, supports, code, json, text, md, csv, doc etc"
 2. "yes": to the download of the Blood 0.0.25 compiler, and to building `edit` with it. It covers only that.
 3. "save it in bash global or zsh": `edit` must work in every new shell.
 4. "how to exit edit editor, also it should be an UI not cli based but UI opens using cli": hence the window, since 0.2.0.
-5. "move the edit lightweight context and code in ~/sustain/lightweight-edit/"
-
+5. The context and the code move to a folder of their own.
 6. "make it more fast and edit/draw and render must be efficient" (branch `faster`)
 7. "test scroll and redraws across 1000+ cycles and see memory and cpu usage" (`tests/soak.py`)
 8. "now let's add more features to it, did we add test cases etc" (branch `features`; the user named no feature, so the five below were our choice)
 9. "need to improve the code quality to this level https://github.com/pingdotgg/t3code" (same branch)
-10. "yes" (30 Dec 2026) to a private GitHub repo with automatic checks, under "username is hirargb": `hirargb/lightweight-edit`.
+10. "yes" (30 Dec 2026) to a GitHub repo with automatic checks, then "username is hirargb" and "make it public": `hirargb/lightweight-edit`.
 
 ## Decisions
 
@@ -30,14 +27,13 @@ Written 29 Dec 2026, when the project moved here from `~/sustain/edit`. It was b
 - **Replace asks when Tab or "One at a time" is chosen;** Return still replaces all. The round starts at the cursor, goes round the end and meets each match once, also when the new text holds the old word.
 - **Brackets are counted by their own kind and by the colours,** so those in quotes and remarks do not count.
 - **One lint exception:** `large_copy_struct`, for `Ink` (72 bytes, the limit is 64). It is the state of the colours at a line and is copied on purpose.
-- **The checks on GitHub** run on macOS, because the window and the clipboard need it. A minute there counts as ten of the free ones for a private repo, so they run for a pull request and for `main` only.
-- **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, no push without asking.
+- **The checks on GitHub** run on macOS, because the window and the clipboard need it. They run for a pull request and for `main`, with rights to read only.
+- **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, changes go through a pull request once its checks pass.
 
-## On this Mac
+## Where it is
 
-- Program: `~/.local/bin/edit`. Compiler: `~/.blood` (not on PATH; `tools/*.sh` set it). Cache: `~/.cache/blood`.
-- `~/.zshrc`, `~/.bash_profile` and `~/.bashrc` have one added line at the end that puts `~/.local/bin` on PATH. `~/.zshrc` also holds sign-in values: never print that file.
-- `~/.local/bin/blood-browser` is another program of the user. Leave it alone.
+- Installed as `~/.local/bin/edit`. The compiler is in `~/.blood` (not on PATH; `tools/*.sh` set it), its cache in `~/.cache/blood`.
+- This repo is public. Notes about the user's own computer do not belong in it.
 
 ## What we learned about Blood and its window library
 
