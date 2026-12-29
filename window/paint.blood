@@ -1,5 +1,5 @@
 /// The picture of the text: rows, selection, matches, cursor and rail.
-namespace edit
+namespace edit.window
 
 fn mono(size: f32) -> ui.Font { ui.Font { face: ui.FACE_MONO, explicit_face: true, size_pt: size } }
 
@@ -15,19 +15,19 @@ fn fill(mut v: ui.View<Said>, x: f32, y: f32, wide: f32, high: f32, color: ui.Co
 /// The rows of the text. Grounds are drawn before letters by the library itself.
 fn Win.text(w: Win, mut v: ui.View<Said>, c: Skin) {
     let a = w.app
-    let b = Brush { alone: true }
+    let b = edit.Brush { alone: true }
     let gut = a.gutter()
     let high = w.room()
-    let k = Ink { lex: syntax.start("") }
+    let k = edit.Ink { lex: syntax.start("") }
     if a.table.cut == 0 { k = a.colours.near(a.doc, a.top.line) }
-    let line = if a.table.cut != 0 { max(a.top.line, 1) } else { a.top.line }
+    let line = if a.table.cut != 0 { edit.max(a.top.line, 1) } else { a.top.line }
     let y = a.head().to_f32() * w.lh - w.off
     let skip = a.top.col
     while y < high && line < a.doc.lines {
         if a.table.cut == 0 { k.line(a.kind, a.doc.line(line), mut b.spans) } else { b.spans.clear() }
         a.rows_at(line, mut b.rows)
         let n = b.rows.len()
-        for r in min(skip, n - 1)..n {
+        for r in edit.min(skip, n - 1)..n {
             if y >= high { break }
             w.row(mut v, mut b, c, line, r, n, y, gut)
             y += w.lh
@@ -52,7 +52,7 @@ fn Win.text(w: Win, mut v: ui.View<Said>, c: Skin) {
     }
 }
 
-fn Win.row(w: Win, mut v: ui.View<Said>, mut b: Brush, c: Skin, line: u64, r: u64, n: u64, y: f32, gut: u64) {
+fn Win.row(w: Win, mut v: ui.View<Said>, mut b: edit.Brush, c: Skin, line: u64, r: u64, n: u64, y: f32, gut: u64) {
     let a = w.app
     let s = a.doc.line(line)
     let here = line == a.cur.line
@@ -61,7 +61,7 @@ fn Win.row(w: Win, mut v: ui.View<Said>, mut b: Brush, c: Skin, line: u64, r: u6
     if here && a.range() is .None { fill(mut v, 0.0, y, w.w, w.lh, c.row, 0.0) }
     if gut > 0 && r == 0 {
         let t = "${line + 1}"
-        let x = less(gut, t.len() + 2).to_f32() * w.cw
+        let x = edit.less(gut, t.len() + 2).to_f32() * w.cw
         write(mut v, t, x, y, w.cw * t.len().to_f32() + 2.0, w.lh, w.size, if here { c.text } else { c.quiet })
     }
     a.parts(mut b, line, r, n)
@@ -82,18 +82,18 @@ fn Win.row(w: Win, mut v: ui.View<Said>, mut b: Brush, c: Skin, line: u64, r: u6
         let ink = if p.look.tone == 7 { c.bad } else { c.inks[p.look.tone.to_u64()] }
         match p.kind {
             .Text => if x >= x0 { write(mut v, s[p.at..p.end], x, y, wide + 2.0, w.lh, w.size, ink) },
-            .Control => write(mut v, control(s.byte(p.at)), x, y, w.cw + 2.0, w.lh, w.size, c.bad),
+            .Control => write(mut v, edit.control(s.byte(p.at)), x, y, w.cw + 2.0, w.lh, w.size, c.bad),
             .Bar => fill(mut v, x + w.cw / 2.0, y, 1.0, w.lh, c.line, 0.0),
             _ => (),
         }
     }
     let (_, sb) = a.marked(line, s.len())
     if sb > s.len() && to == s.len() {
-        let x = x_of(s, from, s.len(), a.table)
+        let x = edit.x_of(s, from, s.len(), a.table)
         if x >= left { fill(mut v, x0 + (x - left).to_f32() * w.cw, y, w.cw, w.lh, c.pick, 0.0) }
     }
     if here && a.cur.col >= from && (a.cur.col < to || to == s.len()) {
-        let x = x_of(s, from, a.cur.col, a.table)
+        let x = edit.x_of(s, from, a.cur.col, a.table)
         if x >= left { w.cursor(mut v, c, x0 + (x - left).to_f32() * w.cw, y) }
     }
 }

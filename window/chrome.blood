@@ -1,5 +1,5 @@
 /// What stands round the text: the strip at the top, the bar, the foot, and their buttons.
-namespace edit
+namespace edit.window
 
 fn label(mut v: ui.View<Said>, key: str, text: str, color: ui.Color, size: f32, strong: bool) {
     let face = if strong { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
@@ -40,11 +40,11 @@ fn word(mut v: ui.View<Said>, name: str, text: str, c: Skin, code: u32) {
         hover_bg: .Some(c.hover)
         color: .Some(c.text)
         font: ui.Font { size_pt: 11.5 }
-    }), .Key { code, mods: if code == KEY_F1 { 0 } else { terminal.MOD_SUPER } })
+    }), .Key { code, mods: if code == edit.KEY_F1 { 0 } else { terminal.MOD_SUPER } })
 }
 
 /// What the bar asks for, and the word on the button that takes the answer.
-fn bar_words(mode: Mode) -> (str, str) {
+fn bar_words(mode: edit.Mode) -> (str, str) {
     match mode {
         .Find => ("Find", "Next"),
         .From => ("Replace", "Next"),
@@ -66,13 +66,13 @@ fn Win.bar(w: Win, mut v: ui.View<Said>, c: Skin) {
         w.field(mut v, c)
         if a.note != "" { label(mut v, "note", a.note, if a.bad { c.bad } else { c.quiet }, 12.0, false) }
         if a.mode is .Find {
-            key(mut v, "back", "Previous", c, false, KEY_UP, 0)
-            key(mut v, "on", "Next", c, false, KEY_DOWN, 0)
+            key(mut v, "back", "Previous", c, false, edit.KEY_UP, 0)
+            key(mut v, "on", "Next", c, false, edit.KEY_DOWN, 0)
         } else {
-            if a.mode is .To { key(mut v, "each", "One at a time", c, false, KEY_TAB, 0) }
-            key(mut v, "go", go, c, true, KEY_ENTER, 0)
+            if a.mode is .To { key(mut v, "each", "One at a time", c, false, edit.KEY_TAB, 0) }
+            key(mut v, "go", go, c, true, edit.KEY_ENTER, 0)
         }
-        key(mut v, "shut", "Close", c, false, KEY_ESCAPE, 0)
+        key(mut v, "shut", "Close", c, false, edit.KEY_ESCAPE, 0)
     }
     rule(mut v, "bar-line", c)
 }
@@ -80,7 +80,7 @@ fn Win.bar(w: Win, mut v: ui.View<Said>, c: Skin) {
 /// The question at each match of a round, and its answers.
 fn Win.each(w: Win, mut v: ui.View<Said>, c: Skin) {
     let r = w.app.round
-    let what = "Replace match ${grouped(r.all - r.left + 1)} of ${grouped(r.all)} with"
+    let what = "Replace match ${edit.grouped(r.all - r.left + 1)} of ${edit.grouped(r.all)} with"
     label(mut v, "ask", what, c.quiet, 12.0, false)
     v.row("with", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let none = w.app.input == ""
@@ -90,7 +90,7 @@ fn Win.each(w: Win, mut v: ui.View<Said>, c: Skin) {
     key(mut v, "skip", "Skip", c, false, 'n', 0)
     key(mut v, "rest", "All the rest", c, false, 'a', 0)
     key(mut v, "go", "Replace", c, true, 'y', 0)
-    key(mut v, "shut", "Stop", c, false, KEY_ESCAPE, 0)
+    key(mut v, "shut", "Stop", c, false, edit.KEY_ESCAPE, 0)
 }
 
 /// The field of the bar, with its own cursor.
@@ -140,7 +140,7 @@ fn lang_name(s: str) -> str {
     }
 }
 
-fn kind_name(a: App) -> str {
+fn kind_name(a: edit.App) -> str {
     match a.kind {
         .Code => if a.colours.lang == "" { "Code" } else { lang_name(a.colours.lang) },
         .Json => "JSON",
@@ -153,7 +153,7 @@ fn kind_name(a: App) -> str {
 fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
     let a = w.app
     let n = a.lines_told()
-    let col = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {}) + 1
+    let col = edit.x_of(a.doc.line(a.cur.line), 0, a.cur.col, edit.Table {}) + 1
     // While the bar is open, the bar shows the note.
     let note = if w.asks() { "" } else { a.note }
     rule(mut v, "foot-line", c)
@@ -163,17 +163,17 @@ fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
         }
         let size = a.selected()
         let whole = size == ""
-        let place = if whole { "Line ${grouped(a.cur.line + 1)}, column ${grouped(col)}" } else { size }
+        let place = if whole { "Line ${edit.grouped(a.cur.line + 1)}, column ${edit.grouped(col)}" } else { size }
         label(mut v, "place", place, c.quiet, 11.5, false)
         if whole && w.w > 560.0 {
-            label(mut v, "lines", "${grouped(n)} ${if n == 1 { "line" } else { "lines" }}", c.quiet, 11.5, false)
+            label(mut v, "lines", "${edit.grouped(n)} ${if n == 1 { "line" } else { "lines" }}", c.quiet, 11.5, false)
         }
         if w.w > 680.0 { label(mut v, "kind", kind_name(a), c.quiet, 11.5, false) }
         let table = a.table.cut != 0
         if a.kind is .Json { word(mut v, "format", "Lay out", c, 'j') }
         if a.kind is .Csv { word(mut v, "table", if table { "Show as text" } else { "Show as table" }, c, 't') }
         if !table { word(mut v, "wrap", if a.wrap { "Wrap on" } else { "Wrap off" }, c, 'e') }
-        word(mut v, "keys", "Keys", c, KEY_F1)
+        word(mut v, "keys", "Keys", c, edit.KEY_F1)
     }
 }
 
@@ -192,7 +192,7 @@ pub fn Win.draw(w: Win, mut v: ui.View<Said>) {
 fn Win.whole(w: Win, mut v: ui.View<Said>, c: Skin) {
     // The strip under the three buttons of the window, with the name of the file.
     v.row("top", ui.Box { justify: .Center, ..band(mut v, c, TOP, 80.0, 6.0) }) { mut v =>
-        label(mut v, "name", if w.app.path == "" { "New text" } else { name_of(w.app.path) }, c.text, 12.5, true)
+        label(mut v, "name", if w.app.path == "" { "New text" } else { edit.name_of(w.app.path) }, c.text, 12.5, true)
         if w.app.doc.dirty() { label(mut v, "state", "not saved", c.quiet, 11.5, false) }
     }
     rule(mut v, "top-line", c)

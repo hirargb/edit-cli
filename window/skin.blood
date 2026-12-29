@@ -1,5 +1,5 @@
 /// The colours of the window, dark and light.
-namespace edit
+namespace edit.window
 
 pub struct Skin {
     pub ground: ui.Color, pub panel: ui.Color, pub line: ui.Color, pub row: ui.Color, pub text: ui.Color,

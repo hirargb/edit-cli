@@ -1,6 +1,6 @@
 /// How much work the editor does for a key, a scroll and a frame, without a screen:
 /// `tools/bench.sh`. Each one works in the middle of a long file, where a slow way shows.
-namespace edit
+namespace edit.window
 
 fn code_lines(n: u64) -> str {
     let t = ""
@@ -18,9 +18,9 @@ fn plain_lines(n: u64) -> str {
 }
 
 fn window_on(move text: str, name: str, line: u64) -> Win {
-    let a = App.new(move text, name, name)
+    let a = edit.App.new(move text, name, name)
     a.window = true
-    a.cur = Pos { line, col: 0 }
+    a.cur = edit.Pos { line, col: 0 }
     let w = Win { app: move a }
     w.fit()
     w.app.follow()
@@ -51,7 +51,7 @@ fn keys(mut b: std.perf.Bencher, mut w: Win) -> u64 {
     while b.step() {
         let _ = w.take(.Text { text: "a" })
         w.ready()
-        let _ = w.take(.Key { code: KEY_BACKSPACE, mods: 0 })
+        let _ = w.take(.Key { code: edit.KEY_BACKSPACE, mods: 0 })
         w.ready()
         n += w.app.cur.col
     }
@@ -74,9 +74,9 @@ pub fn bench_key_bracket(mut b: std.perf.Bencher) -> u64 {
     let w = window_on("{\n${code_lines(20000)}", "a.rs", 0)
     let n: u64 = 0
     while b.step() {
-        let _ = w.take(.Key { code: KEY_DOWN, mods: 0 })
+        let _ = w.take(.Key { code: edit.KEY_DOWN, mods: 0 })
         w.ready()
-        let _ = w.take(.Key { code: KEY_UP, mods: 0 })
+        let _ = w.take(.Key { code: edit.KEY_UP, mods: 0 })
         w.ready()
         n += w.app.cur.col
     }
@@ -122,6 +122,6 @@ pub fn bench_find_nothing(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_open(mut b: std.perf.Bencher) -> u64 {
     let t = code_lines(20000)
     let n: u64 = 0
-    while b.step() { n += Doc.new(t.clone()).lines }
+    while b.step() { n += edit.Doc.new(t.clone()).lines }
     n
 }

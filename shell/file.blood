@@ -101,6 +101,12 @@ fn old_encoding(path: str, seen: Seen) -> Opened needs { std.sys.Fs } fails { Re
     Opened { text: move text, path: path.clone(), name: path.clone(), ask_name: true, note, seen }
 }
 
+/// A path with the home folder in the place of its `~`.
+pub fn home(path: str) -> str needs { std.sys.Env } {
+    if !path.starts_with("~/") { return path.clone() }
+    "${std.sys.Env.var("HOME") ?? "~"}/${path[2..path.len()]}"
+}
+
 pub fn name_of(path: str) -> str {
     match std.bytes.rfind_byte(path, '/') { .Some(p) => path[p + 1..path.len()].clone(), .None => path.clone() }
 }

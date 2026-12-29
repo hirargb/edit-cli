@@ -29,12 +29,12 @@ The window tests open real windows behind all others and use a clipboard of thei
 | --- | --- |
 | `text/` | the text and what is known of it: lines and search, changes and undo, columns and wrapping, colours |
 | `editor/` | what each key and mouse action does, without disk, terminal or window |
-| `window/` | the window: its events, its picture, its bars and sheets |
-| `shell/` | the program around it: arguments, disk, clipboard, and the loops of the window and the terminal |
+| `window/` | the second program: the window, its events, its picture, its bars and sheets |
+| `shell/` | the program around it: arguments, disk, clipboard, the loop of the terminal, and the start of the window |
 | `tests/` | drives the real program; `hands.m` plays true events into a window |
 | `tools/` | build, check, test, bench |
 
-A test file stands beside what it tests. `bench.blood` is what `tools/bench.sh` measures.
+A test file stands beside what it tests. `window/bench.blood` is what `tools/bench.sh` measures.
 
 ## Pull requests
 
@@ -46,7 +46,7 @@ A test file stands beside what it tests. `bench.blood` is what `tools/bench.sh` 
 
 ## Release
 
-1. Set the version in `package.blood` and in `shell/main.blood`, and merge that.
+1. Set the version in `package.blood`, `window/package.blood` and `shell/main.blood`, and merge that.
 2. Push a tag with the same version, such as `v0.3.0`, on `main`.
 
 GitHub then runs all tests, and puts the program that passed them into a release with its SHA-256.

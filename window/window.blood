@@ -1,7 +1,7 @@
 /// The editor in a window of its own. It draws the same rows as the terminal, with the letters,
 /// the pointer and the scrolling of the Mac. Every key and button ends in `App.key`, so the two
 /// ways cannot differ in what they do to a text.
-namespace edit
+namespace edit.window
 
 pub const SIZE: f32 = 13.0
 const TOP: f32 = 28.0
@@ -35,8 +35,8 @@ pub enum Said {
 pub enum Hold { None, Text, Rail }
 
 pub struct Win {
-    pub app: App
-    pub seen: Seen = Seen {}
+    pub app: edit.App
+    pub seen: edit.Seen = edit.Seen {}
     pub light: bool = false
     pub w: f32 = 920.0
     pub h: f32 = 680.0
@@ -73,13 +73,13 @@ fn count_of(x: f32) -> u64 { if x > 0.0 { x.to_u64() } else { 0 } }
 
 /// Gives the editor the columns and rows that fit. The terminal keeps a row for its foot, so one more is told.
 pub fn Win.fit(mut w: Win) {
-    w.app.cols = max(1, count_of((w.w - RAIL) / w.cw))
-    w.app.rows = max(2, count_of(w.room() / w.lh) + 1)
+    w.app.cols = edit.max(1, count_of((w.w - RAIL) / w.cw))
+    w.app.rows = edit.max(2, count_of(w.room() / w.lh) + 1)
 }
 
 /// The place in the text under a point of the text part.
-pub fn Win.place(w: Win, x: f32, y: f32) -> Pos {
-    let col = max(w.app.gutter(), count_of(x / w.cw + 0.4))
+pub fn Win.place(w: Win, x: f32, y: f32) -> edit.Pos {
+    let col = edit.max(w.app.gutter(), count_of(x / w.cw + 0.4))
     let head = w.app.head().to_f32() * w.lh
     let row = if y < head { 0 } else { count_of((y - head + w.off) / w.lh) + w.app.head() }
     w.app.place(col, row)
@@ -93,7 +93,7 @@ pub fn Win.scroll(mut w: Win, dy: f32) {
         w.app.scroll(false, 1)
         if w.app.top == was || w.app.top.line < w.app.head() {
             w.off = 0.0
-            w.app.top.line = max(w.app.top.line, w.app.head())
+            w.app.top.line = edit.max(w.app.top.line, w.app.head())
             break
         }
         w.off += w.lh
@@ -120,7 +120,7 @@ fn Win.slide(mut w: Win, dx: f32) {
     let back = w.side < 0.0
     let n = count_of((if back { -w.side } else { w.side }) / w.cw)
     let part = n.to_f32() * w.cw
-    w.app.left = if back { less(w.app.left, n) } else { min(w.app.left + n, w.longest()) }
+    w.app.left = if back { edit.less(w.app.left, n) } else { edit.min(w.app.left + n, w.longest()) }
     w.side += if back { part } else { -part }
 }
 
@@ -128,17 +128,17 @@ fn Win.slide(mut w: Win, dx: f32) {
 fn Win.rail(mut w: Win, y: f32) {
     let part = y / w.room()
     let n = w.app.doc.lines.to_f32()
-    let at = min(count_of((if part < 0.0 { 0.0 } else { part }) * n), w.app.doc.lines - 1)
-    w.app.top = Pos { line: max(at, w.app.head()), col: 0 }
+    let at = edit.min(count_of((if part < 0.0 { 0.0 } else { part }) * n), w.app.doc.lines - 1)
+    w.app.top = edit.Pos { line: edit.max(at, w.app.head()), col: 0 }
     if w.app.top.line >= w.app.doc.lines { w.app.top.line = w.app.doc.lines - 1 }
     w.off = 0.0
 }
 
 /// One key, button or move. What it needs from outside comes back.
-pub fn Win.take(mut w: Win, move said: Said) -> Act {
+pub fn Win.take(mut w: Win, move said: Said) -> edit.Act {
     w.blinks = 0
     let was = w.app.top
-    let act = Act.None
+    let act = edit.Act.None
     match move said {
         .Key { code, mods } => {
             w.compose = ""
@@ -206,12 +206,12 @@ pub fn Win.take(mut w: Win, move said: Said) -> Act {
 /// The longest line that is seen, so that nobody scrolls sideways into nothing.
 fn Win.longest(w: Win) -> u64 {
     let most: u64 = 0
-    for i in w.app.top.line..min(w.app.doc.lines, w.app.top.line + w.app.high() + 1) {
+    for i in w.app.top.line..edit.min(w.app.doc.lines, w.app.top.line + w.app.high() + 1) {
         let s = w.app.doc.line(i)
-        let n = if s.len() > 100000 { s.len() } else { x_of(s, 0, s.len(), w.app.table) }
-        most = max(most, n)
+        let n = if s.len() > 100000 { s.len() } else { edit.x_of(s, 0, s.len(), w.app.table) }
+        most = edit.max(most, n)
     }
-    less(most + 8, w.app.wide())
+    edit.less(most + 8, w.app.wide())
 }
 
 /// The selection follows the pointer, and the text runs on when the pointer is outside.
@@ -234,11 +234,12 @@ pub fn Win.caret(w: Win) -> ui.ImeCursor {
     if a.mode is .Edit {
         let rows: Vec<u64> = []
         a.rows_at(a.cur.line, mut rows)
-        let r = row_of(rows, a.cur.col)
+        let r = edit.row_of(rows, a.cur.col)
         let n: u64 = 0
         let p = a.top
-        while p.before(Pos { line: a.cur.line, col: r }) && n < a.rows + 2 { p = a.down_from(p, 1); n += 1 }
-        x = (a.gutter() + less(x_of(a.doc.line(a.cur.line), rows[r], a.cur.col, a.table), a.left)).to_f32() * w.cw
+        while p.before(edit.Pos { line: a.cur.line, col: r }) && n < a.rows + 2 { p = a.down_from(p, 1); n += 1 }
+        let col = edit.x_of(a.doc.line(a.cur.line), rows[r], a.cur.col, a.table)
+        x = (a.gutter() + edit.less(col, a.left)).to_f32() * w.cw
         y = head + (n + a.head()).to_f32() * w.lh - w.off
     }
     ui.ImeCursor { x, y, w: 2.0, h: w.lh, sel_start: 0, sel_end: 0, active: if w.sheet() { 0 } else { 1 }, pad: 0 }
@@ -258,8 +259,8 @@ pub fn Win.ready(mut w: Win) {
     let _ = w.app.colours.at(w.app.doc, w.app.top.line)
     w.app.know()
     if w.app.table.cut != 0 {
-        let end = min(w.app.doc.lines, w.app.top.line + w.app.high() + 2)
-        for i in w.app.top.line..end { widen(mut w.app.table, w.app.doc.line(i), 40, .None) }
+        let end = edit.min(w.app.doc.lines, w.app.top.line + w.app.high() + 2)
+        for i in w.app.top.line..end { edit.widen(mut w.app.table, w.app.doc.line(i), 40, .None) }
     }
 }
 
@@ -267,6 +268,6 @@ pub fn Win.ready(mut w: Win) {
 pub fn spot() -> ui.Id { ui.key("root").child("main").child("text") }
 
 pub fn Win.title(w: Win) -> str {
-    let name = if w.app.path == "" { "New text" } else { name_of(w.app.path) }
+    let name = if w.app.path == "" { "New text" } else { edit.name_of(w.app.path) }
     if w.app.doc.dirty() { "$name, not saved" } else { name }
 }

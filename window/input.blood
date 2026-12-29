@@ -1,5 +1,5 @@
 /// Keys and moves of the Mac as the editor knows them.
-namespace edit
+namespace edit.window
 
 fn mods_of(m: ui.Mods) -> u8 {
     let mods: u8 = 0
@@ -13,10 +13,12 @@ fn mods_of(m: ui.Mods) -> u8 {
 /// A key of the window as the editor knows it. Letters without Cmd or Ctrl come as text instead.
 pub fn key_of(k: ui.KeyIn, m: ui.Mods) -> Option<Said> {
     let code: u32 = match k {
-        .Tab => KEY_TAB, .Enter => KEY_ENTER, .Escape => KEY_ESCAPE, .Backspace => KEY_BACKSPACE, .Space => ' ',
-        .Delete => KEY_DELETE, .Home => KEY_HOME, .End => KEY_END, .PageUp => KEY_PAGE_UP, .PageDown => KEY_PAGE_DOWN,
-        .Left => KEY_LEFT, .Right => KEY_RIGHT, .Up => KEY_UP, .Down => KEY_DOWN,
-        .F { n } => if n == 1 { KEY_F1 } else { return .None },
+        .Tab => edit.KEY_TAB, .Enter => edit.KEY_ENTER,
+        .Escape => edit.KEY_ESCAPE, .Backspace => edit.KEY_BACKSPACE, .Space => ' ',
+        .Delete => edit.KEY_DELETE, .Home => edit.KEY_HOME, .End => edit.KEY_END,
+        .PageUp => edit.KEY_PAGE_UP, .PageDown => edit.KEY_PAGE_DOWN,
+        .Left => edit.KEY_LEFT, .Right => edit.KEY_RIGHT, .Up => edit.KEY_UP, .Down => edit.KEY_DOWN,
+        .F { n } => if n == 1 { edit.KEY_F1 } else { return .None },
         .Char { ch } => {
             if !m.cmd && !m.ctrl { return .None }
             if m.cmd && (ch == '=' || ch == '+') { return .Some(.Bigger { by: 1 }) }

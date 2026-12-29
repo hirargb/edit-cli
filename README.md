@@ -47,7 +47,7 @@ You need macOS 15 or later, Apple silicon, and the Xcode Command Line Tools (`xc
 3. Put it on your `PATH`:
 
    ```sh
-   mkdir -p ~/.local/bin && cp out/edit ~/.local/bin/edit
+   mkdir -p ~/.local/bin && cp out/edit out/edit-window ~/.local/bin/
    ```
 
 If your shell does not find `edit`, add `export PATH="$HOME/.local/bin:$PATH"` to your `~/.zshrc`.
