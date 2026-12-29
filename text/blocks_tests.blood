@@ -53,6 +53,7 @@ test "lists lie in lists, with numbers and boxes" {
 test "code keeps its lines" {
     is("a\n```rust\nfn x\n\n# no\n```\nb\n", "p a | code 2..5 | p b")
     is("~~~\n```\n~~~\n```\nto the end\n", "code 1..2 | code 4..6")
+    is("````\n```\nx\n````\nb\n", "code 1..3 | p b")
     is("a\n\n    code\n\n    more\n\nb\n", "p a | code 2..5 | p b")
     is("- a\n\n  ```\n  x\n  ```\n- b\n", "p-o a | code- 3..4 | p-o b")
     let long = "```\n"
