@@ -102,6 +102,14 @@ import fcntl,termios,struct
 t.rows,t.cols=10,40; t.g=[[' ']*40 for _ in range(10)]; t.st=[['']*40 for _ in range(10)]; fcntl.ioctl(t.fd,termios.TIOCSWINSZ,struct.pack('HHHH',10,40,0,0)); os.kill(t.pid,signal.SIGWINCH); t.read(0.3)
 ok('a new window size is followed',lambda: t.g[9][1]=='l' and 'F1 keys' in t.show(),lambda: t.show()); t.send(b'\x1bOP',0.2); ok('F1 shows the keys',lambda: 'Ctrl S' in t.show(),lambda: t.show()); t.send(b'\x1b',0.2).send(C('q')); t.end()
 
+write('p.rs',''); t=go('p.rs'); t.send('fn x() {\r').send('say("hi")').send(C('s'),0.2)
+ok('brackets and quotes come in pairs',lambda: read('p.rs')==b'fn x() {\n    say("hi")\n}',lambda: t.show())
+t.send(b'\x1b[1;5F').send(C('b')); ok('Ctrl B goes to the partner',lambda: ' 1:8 ' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
+write('e.txt','cat 1\ncat 2\ncat 3\n'); t=go('e.txt'); t.send(C('r')).send('cat\r').send('cow'); ok('the bar tells of one at a time',lambda: 'Tab: one at a time' in t.show(),lambda: t.show())
+t.send('\t').send('y'); ok('it asks at each match',lambda: 'Replace 2 of 3?' in t.show(),lambda: t.show())
+t.send('n').send('y').send(C('s'),0.2); ok('and changes only those with a yes',lambda: read('e.txt')==b'cow 1\ncat 2\ncow 3\n',lambda: read('e.txt'))
+t.send(C('a')); ok('the size of the selection is told',lambda: '3 lines, 6 words, 18 characters selected' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
+
 a=b'A'*3_000_000+b'\n'; b=b'B'+a; write('k.txt',a); whole=0; random.seed(3)
 for i in range(12):
     write('k.txt',a); t=Term([E,'-t','k.txt'],80,24,None,D); t.read(0.15); t.send('B',0.05); os.write(t.fd,C('s')); time.sleep(random.random()*0.02); os.kill(t.pid,signal.SIGKILL); os.waitpid(t.pid,0); whole+=read('k.txt') in (a,b)

@@ -11,6 +11,7 @@ fn App.go(mut a: App, p: Pos, keep: bool) {
     a.cur = p
     a.goal = .None
     a.last = .Other
+    a.owed = 0
 }
 
 @derive(Copy, Eq)

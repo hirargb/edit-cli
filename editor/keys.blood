@@ -25,6 +25,7 @@ fn small(code: u32) -> u32 { if code >= 'A' && code <= 'Z' { code + 32 } else { 
 pub fn App.key(mut a: App, code: u32, mods: u8) -> Act {
     if a.mode is .Help { a.mode = .Edit; return .None }
     if a.mode is .AskQuit | .AskDisk | .AskExists { return a.answer(code) }
+    if a.mode is .Each { a.answer_each(code, mods); return .None }
     if !(a.mode is .Edit) { return a.bar(code, mods) }
     a.note = ""
     let act = if mods & CTRL != 0 { a.command(code, mods) } else { a.plain(code, mods); Act.None }
@@ -47,8 +48,8 @@ fn App.plain(mut a: App, code: u32, mods: u8) {
         KEY_END => a.go(a.end_of(a.cur.line), keep),
         KEY_ENTER => if a.table.cut != 0 { a.below() } else { a.enter() },
         KEY_TAB => a.tab(keep),
-        KEY_BACKSPACE => a.erase(if alt { a.word(false) } else { a.back_to() }),
-        KEY_DELETE => a.erase(if alt { a.word(true) } else { a.next() }),
+        KEY_BACKSPACE => if alt { a.erase(a.word(false)) } else if !a.erase_pair() { a.erase(a.back_to()) },
+        KEY_DELETE => { a.owed = 0; a.erase(if alt { a.word(true) } else { a.next() }) },
         KEY_ESCAPE => { a.mark = .None; a.query = "" },
         KEY_F1 => { a.mode = .Help },
         _ => if alt && (code == 'b' || code == 'f') { a.go(a.word(code == 'f'), keep) }
@@ -76,6 +77,7 @@ fn App.command(mut a: App, code: u32, mods: u8) -> Act {
             else { a.look_on() },
         'l' => a.open_bar(.Line, ""),
         'r' => { let t = a.picked(); a.open_bar(.From, t) },
+        'b' => a.jump(shift),
         'n' => a.look_on(),
         'p' => a.step_back(),
         't' => a.toggle_table(),

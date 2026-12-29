@@ -62,12 +62,17 @@ fn window(move a: App, seen: Seen) -> u8 needs {
                 sh.on_close(.Close)
                 sh.on_change { i => .Size { w: i.w, h: i.h, focused: i.focused } }
                 if s.focused && s.blinks < BLINKS { sh.every("blink", std.time.millis(530), .Blink) }
+                if s.app.colours.behind(s.app.top.line) { sh.every("read", std.time.millis(15), .Read) }
                 if s.pulls() { sh.every("pull", std.time.millis(30), .Pull) }
             } },
             { _id, s, mut v => s.draw(mut v) },
             { mut s, move m, mut cmds => {
                 let act = Act.None
-                if m is .Blink { s.blinks += 1 } else { act = s.take(move m); cmds.focus(spot()) }
+                match move m {
+                    .Blink => s.blinks += 1,
+                    .Read => s.read_on(),
+                    other => { act = s.take(move other); cmds.focus(spot()) },
+                }
                 if s.act(act) { cmds.quit() }
                 s.ready()
             } },

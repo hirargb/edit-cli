@@ -1,0 +1,77 @@
+/// Brackets and quotes in pairs: in code, an opening one brings its end, and a selection is put
+/// between the two. Plain text and tables take every sign as it is typed.
+namespace edit
+
+fn end_of_pair(b: u8) -> u8 {
+    match b { '(' => ')', '[' => ']', '{' => '}', '"' => '"', '`' => '`', '\'' => '\'', _ => 0 }
+}
+
+/// The sign after the cursor, or nothing at the end of the line.
+fn App.next_byte(a: App) -> u8 {
+    let s = a.doc.line(a.cur.line)
+    if a.cur.col < s.len() { s.byte(a.cur.col) } else { 0 }
+}
+
+/// The sign before the cursor, or nothing at the start of the line.
+fn App.last_byte(a: App) -> u8 { if a.cur.col > 0 { a.doc.line(a.cur.line).byte(a.cur.col - 1) } else { 0 } }
+
+/// Whether the ends that stand after the cursor were put there by the editor.
+fn App.owes(a: App) -> bool { a.owed > 0 && a.owed_at == a.cur.line }
+
+/// A sign that is typed in code. Whether it was dealt with here.
+fn App.pair(mut a: App, code: u32) -> bool {
+    if !(a.kind is .Code | .Json) || code > 126 { return false }
+    let sign = code.to_u8()
+    let end = end_of_pair(sign)
+    if !(a.range() is .None) { return end != 0 && a.wrap_in(sign, end) }
+    // After a stroke like this \ a quote is a letter of the text.
+    if sign == end && a.last_byte() == '\\' { return false }
+    // The end that is there already is passed over, not doubled.
+    if a.owes() && a.next_byte() == sign && (end == 0 || end == sign) {
+        a.cur.col += 1
+        a.owed -= 1
+        a.last = .Other
+        return true
+    }
+    // One of these alone is a lifetime, or short for "is not" and the like.
+    if end == 0 || sign == '\'' || !a.room_for(sign, end) { return false }
+    let owed = if a.owes() { a.owed } else { 0 }
+    a.insert(text_of([sign, end]), .Type)
+    a.cur.col -= 1
+    a.owed = owed + 1
+    a.owed_at = a.cur.line
+    true
+}
+
+/// An end is put only where nothing follows that the pair would cut off.
+fn App.room_for(a: App, sign: u8, end: u8) -> bool {
+    let next = a.next_byte()
+    let free = next == 0 || blank(next) || next == ',' || next == ';' || next == ')' || next == ']' || next == '}'
+    // A quote after a letter ends a text, and after a quote it is the third of three.
+    free && (sign != end || !(word_byte(a.last_byte()) || a.last_byte() == sign))
+}
+
+/// Puts the selection between two signs and keeps it selected.
+fn App.wrap_in(mut a: App, sign: u8, end: u8) -> bool {
+    let .Some(r) = a.range() else { return false }
+    let (x, y) = r
+    let was = a.doc.text(x, y)
+    a.put(x, y, "${text_of([sign])}$was${text_of([end])}", .Other)
+    a.mark = .Some(Pos { line: x.line, col: x.col + 1 })
+    a.cur = Pos { line: y.line, col: if x.line == y.line { y.col + 1 } else { y.col } }
+    true
+}
+
+/// Backspace between the two signs of an empty pair takes both.
+fn App.erase_pair(mut a: App) -> bool {
+    if !a.owes() || !(a.range() is .None) { return false }
+    let sign = a.last_byte()
+    if sign == 0 || end_of_pair(sign) != a.next_byte() { return false }
+    let p = a.cur
+    let owed = a.owed - 1
+    a.put(Pos { line: p.line, col: p.col - 1 }, Pos { line: p.line, col: p.col + 1 }, "", .Other)
+    a.owed = owed
+    true
+}
+
+fn text_of(b: [u8]) -> str { std.text.from_utf8_lossy(b) }

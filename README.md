@@ -11,11 +11,14 @@ A small, fast text editor, written in Blood 0.0.25. The command opens a window.
 
 It opens code, JSON, text, Markdown, CSV and TSV. From DOC, DOCX, RTF and ODT it shows the words;
 a save makes a new `.txt` file and the document stays as it is. F1 shows the keys.
+In code, brackets and quotes come in pairs, and Cmd B goes from a bracket to its partner. Cmd R replaces
+all matches, or asks at each one. The foot tells the size of a selection.
 Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
 
 ## Build and test
 
     tools/build.sh                               builds out/edit
+    tools/check.sh                               the standard of the code and its tests, in seconds
     tools/test.sh                                all tests on out/edit: code, terminal, window
     tools/bench.sh                               the work in a key, a scroll, a search and a frame
     python3 -I tests/start_speed.py out/edit     a start with a 200 MB file, as `edit FILE` does it
@@ -28,24 +31,23 @@ Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
 
 ## Parts
 
-| File | What it does |
+| Folder | What is in it |
 |---|---|
-| `doc.blood` | the text: chunks of lines, edits, undo, search |
-| `layout.blood` | columns, tabs, wide characters, wrapping, tables |
-| `colour.blood` | the kind of a file, colours, Markdown |
-| `app.blood` | what each key and mouse action does; no disk and no terminal |
-| `draw.blood` | the parts of a row, for both, and the screen of the terminal |
-| `window.blood` | the window: its picture, pointer, scrolling, bars and sheets |
-| `tests/hands.m` | plays true events into the window, behind all others and without taking the keyboard |
-| `file.blood` | open, save, documents, clipboard |
-| `main.blood` | arguments and the main loop |
-| `bench.blood` | what `tools/bench.sh` measures |
+| `text/` | the text and what is known of it: lines and search, changes and undo, columns and wrapping, colours |
+| `editor/` | what each key and mouse action does; no disk, no terminal, no window. One file for one job, such as `brackets`, `pairs`, `swap` |
+| `window/` | the window: its events, its picture, its bars and sheets |
+| `shell/` | the program around it: arguments, disk, clipboard, and the loops of the window and the terminal |
+| `tests/` | drives the real program; `hands.m` plays true events into a window behind all others |
+| `tools/` | build, check, test, bench |
+
+A test file stands beside what it tests. `bench.blood` is what `tools/bench.sh` measures.
 
 ## Limits
 
 - A save puts a new file in the place of the old one. Rights and links stay; Finder tags and hard links do not.
 - UTF-16 and files that are not text are refused.
 - A quoted CSV cell with a line break in it shows as two rows.
+- The partner of a bracket is shown up to 500 lines away; Cmd B looks through 100,000.
 - Lines over 20,000 bytes have no colours, and lines over 100,000 bytes do not wrap.
 - Each window is a program of its own, with its own mark in the Dock.
 - The system side of the window keeps 16 letters at most while the program is busy; more are lost.

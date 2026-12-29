@@ -24,6 +24,9 @@ test "every text of the window is easy to read" {
         for g in [c[0], c[1], c[3], c[11]] { assert contrast(c[4], g) >= 4.5 }
         assert contrast(c[5], c[0]) >= 4.5 && contrast(c[5], c[1]) >= 4.5 && contrast(c[8], c[1]) >= 4.5
         assert contrast(c[9], c[0]) >= 3.0
+        // The line under a bracket and its partner, and the bracket on its ground.
+        assert contrast(c[9], c[11]) >= 3.0
+        for k in inks { assert contrast(k, c[11]) >= 3.0 }
     }
     assert contrast(0xFFFFFF, 0x1F5FD6) >= 4.5 && contrast(0xFFFFFF, 0x1A52BB) >= 4.5
 }
@@ -105,4 +108,23 @@ test "larger letters show fewer rows and the usual size comes back" {
     assert w.app.rows < rows && w.size == SIZE + 2.0
     let _ = w.take(.Bigger { by: 0 })
     assert w.app.rows == rows && w.size == SIZE
+}
+
+test "a guess at the colours is put right while nobody types" {
+    let t = "/* open\n"
+    for i in 0..60000 { t.push("let a = $i\n") }
+    let a = App.new(move t, "a.rs", "a.rs")
+    a.window = true
+    let w = Win { app: move a }
+    w.fit()
+    let _ = w.take(.Key { code: KEY_DOWN, mods: terminal.MOD_SUPER })
+    w.ready()
+    let line = w.app.top.line
+    assert w.app.colours.behind(line)
+    assert w.app.colours.near(w.app.doc, line).lex.state() is .Normal
+    let turns: u64 = 0
+    while w.app.colours.behind(line) && turns < 1000 { w.read_on(); turns += 1 }
+    w.ready()
+    assert turns < 1000 && !w.app.colours.behind(line)
+    assert w.app.colours.near(w.app.doc, line).lex.state() is .BlockComment { .. }
 }

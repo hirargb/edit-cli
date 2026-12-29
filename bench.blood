@@ -69,6 +69,20 @@ pub fn bench_key_text(mut b: std.perf.Bencher) -> u64 {
     keys(mut b, mut w)
 }
 
+/// The cursor goes on and off a bracket without a partner, so the search runs as far as it may.
+pub fn bench_key_bracket(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on("{\n${code_lines(20000)}", "a.rs", 0)
+    let n: u64 = 0
+    while b.step() {
+        let _ = w.take(.Key { code: KEY_DOWN, mods: 0 })
+        w.ready()
+        let _ = w.take(.Key { code: KEY_UP, mods: 0 })
+        w.ready()
+        n += w.app.cur.col
+    }
+    n
+}
+
 /// A letter in a line of 60,000 bytes that wraps.
 pub fn bench_key_long_line(mut b: std.perf.Bencher) -> u64 {
     let w = window_on("a word and ".repeat(5500), "a.txt", 0)

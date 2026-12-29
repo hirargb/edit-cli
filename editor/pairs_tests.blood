@@ -1,0 +1,88 @@
+namespace edit
+
+test "an opening sign brings its end, and typing the end passes over it" {
+    let a = open("", "a.rs")
+    press(mut a, "f(g[1], \"x\")")
+    assert all(a) == "f(g[1], \"x\")" && a.cur.col == 12
+    let b = open("", "a.rs")
+    press(mut b, "f(")
+    assert all(b) == "f()" && b.cur.col == 2
+}
+
+test "an end that the person typed is never passed over" {
+    let a = open("x)", "a.rs")
+    a.cur = at(0, 1)
+    press(mut a, ")")
+    assert all(a) == "x))"
+    // A move of the cursor ends the pair too.
+    let b = open("", "a.rs")
+    press(mut b, "(")
+    hit(mut b, KEY_LEFT); hit(mut b, KEY_RIGHT)
+    press(mut b, ")")
+    assert all(b) == "())"
+}
+
+test "no end is put where it would be in the way" {
+    let a = open("word", "a.rs")
+    press(mut a, "(")
+    assert all(a) == "(word"
+    let b = open("", "a.rs")
+    press(mut b, "it's a \"b")
+    assert all(b) == "it's a \"b\""
+    // The third of three quotes, and a quote after a letter.
+    let c = open("", "a.py")
+    press(mut c, "\"\"\"")
+    assert all(c) == "\"\"\""
+    let d = open("", "a.rs")
+    press(mut d, "\"a\\\"")
+    assert all(d) == "\"a\\\"\""
+}
+
+test "Backspace in an empty pair takes both, and Delete takes one" {
+    let a = open("", "a.rs")
+    press(mut a, "f([")
+    hit(mut a, KEY_BACKSPACE)
+    assert all(a) == "f()" && a.cur.col == 2
+    hit(mut a, KEY_BACKSPACE)
+    assert all(a) == "f"
+    press(mut a, "(")
+    hit(mut a, KEY_DELETE)
+    press(mut a, ")")
+    assert all(a) == "f()"
+    let b = open("()", "a.rs")
+    b.cur = at(0, 1)
+    hit(mut b, KEY_BACKSPACE)
+    assert all(b) == ")"
+}
+
+test "a selection is put between the two signs and stays selected" {
+    let a = open("say hi\nyou", "a.rs")
+    a.mark = .Some(at(0, 4))
+    a.cur = at(1, 3)
+    press(mut a, "(")
+    assert all(a) == "say (hi\nyou)" && a.range() == .Some((at(0, 5), at(1, 3)))
+    press(mut a, "'")
+    assert all(a) == "say ('hi\nyou')"
+    ctrl(mut a, 'z'); ctrl(mut a, 'z')
+    assert all(a) == "say hi\nyou"
+}
+
+test "Return in a new pair opens a block, and undo takes a pair back whole" {
+    let a = open("", "a.rs")
+    press(mut a, "fn x() {")
+    hit(mut a, KEY_ENTER)
+    assert all(a) == "fn x() {\n    \n}" && a.cur == at(1, 4)
+    let b = open("a ", "a.rs")
+    b.cur = at(0, 2)
+    press(mut b, "(")
+    ctrl(mut b, 'z')
+    assert all(b) == "a "
+}
+
+test "plain text, Markdown and tables take every sign as it is" {
+    for name in ["a.txt", "a.md", "a.csv"] {
+        let a = open("", name)
+        press(mut a, "(\"[{")
+        assert all(a) == "(\"[{"
+    }
+}

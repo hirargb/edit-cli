@@ -2,6 +2,8 @@
 /// changed. The colours are the sixteen of the terminal, so they suit its own light or dark look.
 namespace edit
 
+/// The two brackets of a pair.
+const STRONG_LINE: terminal.Attr = terminal.Attr { bits: ui.tokens.ATTR_UNDERLINE | ui.tokens.ATTR_BOLD }
 const STRONG: terminal.Attr = terminal.Attr { bits: ui.tokens.ATTR_REVERSE | ui.tokens.ATTR_BOLD }
 
 fn ink(idx: u8, attr: terminal.Attr) -> terminal.Style { terminal.Style { fg: .Ansi { idx }, bg: .Default, attr } }
@@ -25,10 +27,12 @@ fn style_of(l: Look) -> terminal.Style {
         else { plain() }
     if l.picked { return terminal.Style { fg: style.fg, bg: .Default, attr: terminal.ATTR_REVERSE } }
     if l.hit { return terminal.Style { fg: .Ansi { idx: 0 }, bg: .Ansi { idx: 3 }, attr: terminal.ATTR_NONE } }
+    if l.pair { style.attr = STRONG_LINE }
     style
 }
 
 pub fn App.draw(mut a: App, mut g: terminal.Grid, mut b: Brush) {
+    a.know()
     if a.table.cut != 0 {
         // The columns are as wide as what is seen needs.
         for i in a.top.line..min(a.doc.lines, a.top.line + a.high()) { widen(mut a.table, a.doc.line(i), 40, .None) }
@@ -122,7 +126,7 @@ fn App.foot_question(a: App, mut g: terminal.Grid) {
     let y = a.rows - 1
     let base = usual(terminal.ATTR_REVERSE)
     let x = put(mut g, 1, y, less(a.cols, 2), a.question(), base)
-    if a.mode is .AskQuit | .AskDisk | .AskExists { terminal.hide_cursor(mut g); return }
+    if a.mode is .Each | .AskQuit | .AskDisk | .AskExists { terminal.hide_cursor(mut g); return }
     let room = less(a.cols, x + 1)
     // A long text runs out at the left, so that the cursor stays in view.
     let from: u64 = 0
@@ -140,24 +144,27 @@ fn App.foot_place(a: App, mut g: terminal.Grid) {
     let mark = if a.doc.dirty() { " *" } else { "" }
     let col = x_of(a.doc.line(a.cur.line), 0, a.cur.col, Table {}) + 1
     let n = a.lines_told()
-    let place = "${a.cur.line + 1}:$col  $n ${if n == 1 { "line" } else { "lines" }}  F1 keys"
+    let size = a.selected()
+    if size == "" { size = "${a.cur.line + 1}:$col  $n ${if n == 1 { "line" } else { "lines" }}" }
+    let place = "$size  F1 keys"
     let e = put(mut g, 1, y, less(a.cols, 2), "$name$mark", usual(STRONG))
     if a.note != "" { e = put(mut g, e + 2, y, less(a.cols, e + 3), a.note, if a.bad { ink(1, STRONG) } else { base }) }
     if e + place.len() + 3 < a.cols { let _ = put(mut g, a.cols - place.len() - 1, y, place.len(), place, base) }
 }
 
+/// As many as fit under a title in a terminal of 24 rows.
 pub const KEYS: [(str, str); 22] = [
     ("Ctrl S", "Save"),
     ("Ctrl O", "Save under another name"),
     ("Ctrl Q", "Leave"),
-    ("Ctrl Z", "Undo"),
-    ("Ctrl Y", "Redo"),
+    ("Ctrl Z  Y", "Undo, redo"),
     ("Ctrl C  X  V", "Copy, cut, paste"),
     ("Ctrl A", "Select all"),
     ("Shift arrows", "Select, also with the mouse"),
     ("Ctrl F", "Find"),
     ("Ctrl N  P", "Next or previous match"),
-    ("Ctrl R", "Replace all"),
+    ("Ctrl R", "Replace, all or one at a time"),
+    ("Ctrl B", "Go to the partner of a bracket"),
     ("Ctrl G", "Go to a line"),
     ("Alt arrows", "Go by words, move a line up or down"),
     ("Ctrl D", "Double the line"),

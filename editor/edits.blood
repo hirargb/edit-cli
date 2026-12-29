@@ -10,10 +10,12 @@ fn App.put(mut a: App, from: Pos, to: Pos, text: str, last: Last) {
     a.mark = .None
     a.goal = .None
     a.last = last
+    if last is .Other { a.owed = 0 }
 }
 
 /// A letter that was typed.
 fn App.letter(mut a: App, code: u32) {
+    if a.pair(code) { return }
     let t = ""
     t.push_scalar(code)
     a.insert(t, if code == ' ' { .Space } else { .Type })

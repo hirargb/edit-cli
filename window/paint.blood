@@ -75,6 +75,10 @@ fn Win.row(w: Win, mut v: ui.View<Said>, mut b: Brush, c: Skin, line: u64, r: u6
         let wide = p.w.to_f32() * w.cw
         if p.look.picked { fill(mut v, x, y, wide, w.lh, c.pick, 0.0) }
         else if p.look.hit { fill(mut v, x, y + 1.0, wide, w.lh - 2.0, c.hit, 3.0) }
+        if p.look.pair {
+            fill(mut v, x, y + 1.0, wide, w.lh - 2.0, c.hover, 3.0)
+            fill(mut v, x, y + w.lh - 3.0, wide, 2.0, c.mark, 0.0)
+        }
         let ink = if p.look.tone == 7 { c.bad } else { c.inks[p.look.tone.to_u64()] }
         match p.kind {
             .Text => if x >= x0 { write(mut v, s[p.at..p.end], x, y, wide + 2.0, w.lh, w.size, ink) },

@@ -127,6 +127,7 @@ test "any keys keep the cursor in the text" (seed: u64) {
         KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_HOME, KEY_END, KEY_PAGE_UP, KEY_PAGE_DOWN,
         KEY_ENTER, KEY_TAB, KEY_BACKSPACE, KEY_DELETE, KEY_ESCAPE,
         'a', 'b', ',', ' ', '{', 0x65E5, 'z', 'x', 'd', 'k', '/', 'f', 'j', 'e', 't', 'n', 'p',
+        '(', ')', '"', '}', 'r', 'y',
     ]
     let r = seed * 31 + 7
     for _ in 0..600 {
@@ -139,6 +140,11 @@ test "any keys keep the cursor in the text" (seed: u64) {
         assert a.cur.line < a.doc.lines && a.cur.col <= a.doc.len_of(a.cur.line)
         assert a.doc.line(a.cur.line).is_char_boundary(a.cur.col)
         assert a.top.line < max(a.doc.lines, 2)
+        a.know()
+        if a.known.pair is .Some(p) {
+            let (x, y) = p
+            assert x != y && a.doc.line(y.line).byte(y.col) == partner_of(a.doc.line(x.line).byte(x.col))
+        }
     }
     while a.doc.undo_one() is .Some(_) {}
     assert all(a) == first

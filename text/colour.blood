@@ -200,6 +200,9 @@ fn Colours.more(mut c: Colours, d: Doc) {
     c.marks.push(k)
 }
 
+/// Whether the colours at a line are still a guess.
+pub fn Colours.behind(c: Colours, line: u64) -> bool { !(c.kind is .Text | .Csv | .Document) && c.far(line) }
+
 /// Reads on towards `line`, a part at a time. Whether there is more to read.
 pub fn Colours.fill(mut c: Colours, d: Doc, line: u64) -> bool {
     if c.kind is .Text | .Csv | .Document { return false }

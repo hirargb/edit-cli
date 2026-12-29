@@ -5,7 +5,7 @@ namespace edit
 pub enum Act { None, Quit, Save { path: str, sure: bool }, Open { path: str }, Copy, Paste, Check }
 
 @derive(Copy, Eq)
-pub enum Mode { Edit, Find, From, To, Line, Name, Open, Help, AskQuit, AskDisk, AskExists }
+pub enum Mode { Edit, Find, From, To, Each, Line, Name, Open, Help, AskQuit, AskDisk, AskExists }
 
 /// What the last change was, so that typing is taken back a word at a time.
 @derive(Copy, Eq)
@@ -49,6 +49,11 @@ pub struct App {
     pub indent: u64 = 4
     pub tabs: bool = false
     pub comment: str = ""
+    /// How many ends of pairs stand right after the cursor because the editor put them there, and in which line.
+    pub owed: u64 = 0
+    pub owed_at: u64 = 0
+    pub round: Round = Round {}
+    pub known: Known = Known {}
     pub click: Pos = Pos {}
     pub click_ns: u64 = 0
     pub home: Pos = Pos {}

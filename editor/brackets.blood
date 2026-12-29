@@ -1,0 +1,105 @@
+/// The partner of a bracket. Brackets in quotes and remarks do not count.
+namespace edit
+
+/// How far a partner is looked for: at each move of the cursor to show it, and once to go to it.
+const SHOW_LINES: u64 = 500
+const JUMP_LINES: u64 = 100000
+
+@derive(Copy)
+struct Bracket { at: Pos, sign: u8 }
+
+/// The sign that closes or opens what this one opens or closes, or nothing for other signs.
+fn partner_of(b: u8) -> u8 {
+    match b { '(' => ')', ')' => '(', '[' => ']', ']' => '[', '{' => '}', '}' => '{', _ => 0 }
+}
+
+/// The brackets of a part of the text in their order. `k` is the state of the colours at `from`,
+/// and at `to` when this comes back.
+fn App.brackets(a: App, mut k: Ink, from: u64, to: u64, mut out: Vec<Bracket>) {
+    out.clear()
+    let spans: Vec<syntax.Span> = []
+    for line in from..to {
+        let s = a.doc.line(line)
+        k.line(a.kind, s, mut spans)
+        let n: u64 = 0
+        for col in 0..s.len() {
+            let sign = s.byte(col)
+            if partner_of(sign) == 0 { continue }
+            while n < spans.len() && spans[n].end <= col { n += 1 }
+            let inside = n < spans.len() && spans[n].start <= col
+            if inside && (spans[n].tone is .StringLit | .Comment) { continue }
+            out.push(Bracket { at: Pos { line, col }, sign })
+        }
+    }
+}
+
+/// The partner of the bracket at a place, if both stand in the code. `far` looks further, and
+/// into lines that are too long to have colours.
+fn App.partner(a: App, at: Pos, far: bool) -> Option<Pos> {
+    let reach = if far { JUMP_LINES } else { SHOW_LINES }
+    if !far && a.doc.len_of(at.line) > LONGEST { return .None }
+    let sign = a.doc.line(at.line).byte(at.col)
+    let opens = sign == '(' || sign == '[' || sign == '{'
+    if opens { a.partner_below(at, sign, reach) } else { a.partner_above(at, sign, reach) }
+}
+
+fn App.partner_below(a: App, at: Pos, sign: u8, reach: u64) -> Option<Pos> {
+    let end = min(a.doc.lines, at.line + reach)
+    let k = a.colours.near(a.doc, at.line)
+    let found: Vec<Bracket> = []
+    let depth: u64 = 0
+    let from = at.line
+    while from < end {
+        let to = min(end, from + EVERY)
+        a.brackets(mut k, from, to, mut found)
+        for b in found {
+            if b.at.before(at) { continue }
+            // The bracket itself must be the first one, or it stands in quotes.
+            if depth == 0 && b.at != at { return .None }
+            if b.sign == sign { depth += 1 } else if b.sign == partner_of(sign) { depth -= 1 }
+            if depth == 0 { return .Some(b.at) }
+        }
+        from = to
+    }
+    .None
+}
+
+fn App.partner_above(a: App, at: Pos, sign: u8, reach: u64) -> Option<Pos> {
+    let end = less(at.line + 1, reach)
+    let found: Vec<Bracket> = []
+    let depth: u64 = 0
+    let to = at.line + 1
+    while to > end {
+        // The state of the colours is known at each of these lines.
+        let from = max((to - 1) / EVERY * EVERY, end)
+        let k = a.colours.near(a.doc, from)
+        a.brackets(mut k, from, to, mut found)
+        let i = found.len()
+        while i > 0 {
+            i -= 1
+            let b = found[i]
+            if at.before(b.at) { continue }
+            if depth == 0 && b.at != at { return .None }
+            if b.sign == sign { depth += 1 } else if b.sign == partner_of(sign) { depth -= 1 }
+            if depth == 0 { return .Some(b.at) }
+        }
+        to = from
+    }
+    .None
+}
+
+/// The bracket next to the cursor: the one after it, or else the one before it.
+fn App.near_bracket(a: App) -> Option<Pos> {
+    let s = a.doc.line(a.cur.line)
+    let p = a.cur
+    if p.col < s.len() && partner_of(s.byte(p.col)) != 0 { return .Some(p) }
+    if p.col > 0 && partner_of(s.byte(p.col - 1)) != 0 { return .Some(Pos { line: p.line, col: p.col - 1 }) }
+    .None
+}
+
+/// Goes to the partner of the bracket next to the cursor. The same key comes back.
+fn App.jump(mut a: App, keep: bool) {
+    let .Some(at) = a.near_bracket() else { a.say("No bracket next to the cursor", false); return }
+    let .Some(to) = a.partner(at, true) else { a.say("This bracket has no partner.", true); return }
+    a.go(to, keep)
+}

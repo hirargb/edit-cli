@@ -1,0 +1,89 @@
+namespace edit
+
+/// Asks to replace `q` by `with`, one at a time, from where the cursor is.
+fn each(mut a: App, q: str, with: str) {
+    a.mark = .None
+    ctrl(mut a, 'r')
+    press(mut a, q)
+    hit(mut a, KEY_ENTER)
+    press(mut a, with)
+    hit(mut a, KEY_TAB)
+}
+
+test "each match is asked for, and only the ones with a yes change" {
+    let a = open("cat dog Cat\ncat", "a.txt")
+    each(mut a, "cat", "cow")
+    assert a.mode is .Each && a.range() == .Some((at(0, 0), at(0, 3)))
+    assert a.question().starts_with("Replace 1 of 3?")
+    press(mut a, "y")
+    assert all(a) == "cow dog Cat\ncat" && a.question().starts_with("Replace 2 of 3?")
+    press(mut a, "n")
+    assert a.range() == .Some((at(1, 0), at(1, 3)))
+    hit(mut a, KEY_ENTER)
+    assert all(a) == "cow dog Cat\ncow" && a.mode is .Edit
+    assert a.note == "2 of 3 replaced. Ctrl Z takes it back."
+    ctrl(mut a, 'z')
+    assert all(a) == "cow dog Cat\ncat"
+}
+
+test "the round starts at the cursor and meets each match once" {
+    let a = open("a a a a", "a.txt")
+    a.cur = at(0, 3)
+    // The new text holds the word itself, and must not be asked for again.
+    each(mut a, "a", "aa")
+    assert a.range() == .Some((at(0, 4), at(0, 5)))
+    press(mut a, "yyyy")
+    assert all(a) == "aa aa aa aa" && a.mode is .Edit && a.note.starts_with("4 of 4")
+}
+
+test "all the rest leaves out what was refused, and is one change" {
+    let a = open("x1 x2 x3 x4 x5", "a.txt")
+    a.cur = at(0, 5)
+    each(mut a, "x", "y")
+    press(mut a, "n")
+    press(mut a, "a")
+    assert all(a) == "y1 y2 x3 y4 y5" && a.note.starts_with("4 of 5")
+    ctrl(mut a, 'z')
+    assert all(a) == "x1 x2 x3 x4 x5"
+}
+
+test "Escape and Cmd W stop, and Cmd A never replaces" {
+    let a = open("x x x", "a.txt")
+    each(mut a, "x", "")
+    ctrl(mut a, 'a')
+    assert a.mode is .Each && all(a) == "x x x"
+    press(mut a, "y")
+    hit(mut a, KEY_ESCAPE)
+    assert a.mode is .Edit && all(a) == " x x" && a.note.starts_with("1 of 3") && a.query == ""
+    each(mut a, "x", "z")
+    ctrl(mut a, 'w')
+    assert a.mode is .Edit && all(a) == " x x"
+    each(mut a, "none such", "z")
+    assert a.mode is .Edit && a.note == "No match"
+}
+
+test "the size of a selection counts letters, not bytes" {
+    let a = open("né 日本\n\nend x", "a.txt")
+    a.know()
+    assert a.selected() == ""
+    let _ = a.key(KEY_END, terminal.MOD_SHIFT)
+    a.know()
+    assert a.selected() == "2 words, 5 characters selected"
+    ctrl(mut a, 'a')
+    a.know()
+    assert a.selected() == "3 lines, 4 words, 12 characters selected"
+    a.mark = .Some(at(0, 0)); a.cur = at(0, 1)
+    a.know()
+    assert a.selected() == "1 word, 1 character selected"
+    // Whole lines, with the cursor at the start of the next one.
+    a.cur = at(2, 0)
+    a.know()
+    assert a.selected() == "2 lines, 2 words, 7 characters selected"
+}
+
+test "a very large selection shows its lines only" {
+    let a = open("some words\n".repeat(100000), "a.txt")
+    ctrl(mut a, 'a')
+    a.know()
+    assert a.selected() == "100,000 lines selected"
+}

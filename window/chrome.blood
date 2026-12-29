@@ -49,6 +49,7 @@ fn bar_words(mode: Mode) -> (str, str) {
         .Find => ("Find", "Next"),
         .From => ("Replace", "Next"),
         .To => ("With", "Replace all"),
+        .Each => ("", "Replace"),
         .Line => ("Line", "Go"),
         .Name => ("Save as", "Save"),
         _ => ("Open", "Open"),
@@ -60,16 +61,36 @@ fn Win.bar(w: Win, mut v: ui.View<Said>, c: Skin) {
     let a = w.app
     let (name, go) = bar_words(a.mode)
     v.row("bar", band(mut v, c, BAR, 12.0, 8.0)) { mut v =>
+        if a.mode is .Each { w.each(mut v, c); return }
         label(mut v, "ask", name, c.quiet, 12.0, false)
         w.field(mut v, c)
         if a.note != "" { label(mut v, "note", a.note, if a.bad { c.bad } else { c.quiet }, 12.0, false) }
         if a.mode is .Find {
             key(mut v, "back", "Previous", c, false, KEY_UP, 0)
             key(mut v, "on", "Next", c, false, KEY_DOWN, 0)
-        } else { key(mut v, "go", go, c, true, KEY_ENTER, 0) }
+        } else {
+            if a.mode is .To { key(mut v, "each", "One at a time", c, false, KEY_TAB, 0) }
+            key(mut v, "go", go, c, true, KEY_ENTER, 0)
+        }
         key(mut v, "shut", "Close", c, false, KEY_ESCAPE, 0)
     }
     rule(mut v, "bar-line", c)
+}
+
+/// The question at each match of a round, and its answers.
+fn Win.each(w: Win, mut v: ui.View<Said>, c: Skin) {
+    let r = w.app.round
+    let what = "Replace match ${grouped(r.all - r.left + 1)} of ${grouped(r.all)} with"
+    label(mut v, "ask", what, c.quiet, 12.0, false)
+    v.row("with", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let none = w.app.input == ""
+        let text = if none { "nothing" } else { w.app.input }
+        label(mut v, "text", text, if none { c.quiet } else { c.text }, 12.0, false)
+    }
+    key(mut v, "skip", "Skip", c, false, 'n', 0)
+    key(mut v, "rest", "All the rest", c, false, 'a', 0)
+    key(mut v, "go", "Replace", c, true, 'y', 0)
+    key(mut v, "shut", "Stop", c, false, KEY_ESCAPE, 0)
 }
 
 /// The field of the bar, with its own cursor.
@@ -129,17 +150,6 @@ fn kind_name(a: App) -> str {
     }
 }
 
-/// A number with a comma after each thousand.
-fn grouped(n: u64) -> str {
-    let s = "$n"
-    let t = ""
-    for i in 0..s.len() {
-        if i > 0 && (s.len() - i) % 3 == 0 { t.push(",") }
-        t.push(s[i..i + 1])
-    }
-    t
-}
-
 fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
     let a = w.app
     let n = a.lines_told()
@@ -151,8 +161,11 @@ fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
         v.row("said", ui.Box { w: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             label(mut v, "note", note, if a.bad { c.bad } else { c.quiet }, 11.5, false)
         }
-        label(mut v, "place", "Line ${grouped(a.cur.line + 1)}, column ${grouped(col)}", c.quiet, 11.5, false)
-        if w.w > 560.0 {
+        let size = a.selected()
+        let whole = size == ""
+        let place = if whole { "Line ${grouped(a.cur.line + 1)}, column ${grouped(col)}" } else { size }
+        label(mut v, "place", place, c.quiet, 11.5, false)
+        if whole && w.w > 560.0 {
             label(mut v, "lines", "${grouped(n)} ${if n == 1 { "line" } else { "lines" }}", c.quiet, 11.5, false)
         }
         if w.w > 680.0 { label(mut v, "kind", kind_name(a), c.quiet, 11.5, false) }

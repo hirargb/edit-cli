@@ -17,7 +17,7 @@ and the words of DOC, DOCX, RTF and ODT files. A new name makes a new file.
 F1 in the editor shows the keys.
 "
 
-const VERSION: str = "edit 0.2.0\n"
+const VERSION: str = "edit 0.3.0\n"
 
 pub fn main() -> u8 {
     provide {

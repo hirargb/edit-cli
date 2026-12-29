@@ -64,25 +64,6 @@ fn App.ask_find(mut a: App) {
     a.typed()
 }
 
-fn App.replace_all(mut a: App) {
-    let q = a.from.clone()
-    let all = a.doc.text(Pos {}, a.doc.end())
-    let any = any_case(q)
-    let out = ""
-    let at: u64 = 0
-    let n: u64 = 0
-    while find_in(all, at, all.len(), q, any) is .Some(p) {
-        out.push(all[at..p])
-        out.push(a.input)
-        at = p + q.len()
-        n += 1
-    }
-    if n == 0 { a.say("No match", true); return }
-    out.push(all[at..all.len()])
-    a.set_all(out)
-    a.say("$n replaced. ${a.ctrl_name()} Z takes it back.", false)
-}
-
 fn App.look_on(mut a: App) { let cur = a.cur; a.look(cur, false) }
 
 fn App.step_back(mut a: App) {

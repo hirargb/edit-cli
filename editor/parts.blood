@@ -27,7 +27,14 @@ pub struct Brush {
 pub struct Part { pub x: u64, pub w: u64, pub at: u64, pub end: u64, pub kind: GlyphKind, pub look: Look }
 
 @derive(Copy, Eq)
-pub struct Look { pub tone: u8 = 0, pub picked: bool = false, pub hit: bool = false, pub head: bool = false }
+pub struct Look {
+    pub tone: u8 = 0
+    pub picked: bool = false
+    pub hit: bool = false
+    pub head: bool = false
+    /// One of the two brackets at the cursor.
+    pub pair: bool = false
+}
 
 /// The bytes of row `r` of a line that has `n` rows. `b.rows` holds where its rows start.
 pub fn App.row_span(a: App, b: Brush, line: u64, r: u64, n: u64) -> (u64, u64) {
@@ -54,6 +61,8 @@ pub fn App.parts(a: App, mut b: Brush, line: u64, r: u64, n: u64) {
         while find_in(s, at, end, a.query, any) is .Some(p) { b.hits.push(p); at = p + q }
     }
     let head = a.table.cut != 0 && line == 0
+    let nowhere = Pos { line: a.doc.lines, col: 0 }
+    let (one, other) = a.known.pair ?? (nowhere, nowhere)
     let k: u64 = 0
     let h: u64 = 0
     for i in 0..b.glyphs.len() {
@@ -66,6 +75,7 @@ pub fn App.parts(a: App, mut b: Brush, line: u64, r: u64, n: u64) {
             picked: c.at >= sa && c.at < sb,
             hit: h < b.hits.len() && b.hits[h] <= c.at,
             head,
+            pair: (one.line == line && one.col == c.at) || (other.line == line && other.col == c.at),
         }
         if c.kind is .Text && b.parts.len() > 0 && !(b.alone && c.end - c.at > 1) {
             let j = b.parts.len() - 1
@@ -102,6 +112,7 @@ pub fn App.question(a: App) -> str {
         .Find => "Find: ",
         .From => "Replace: ",
         .To => "With: ",
+        .Each => "Replace ${a.round.all - a.round.left + 1} of ${a.round.all}? Y, N, A for the rest, Esc stops",
         .Line => "Go to line: ",
         .Name => "Save as: ",
         .Open => "Open: ",
