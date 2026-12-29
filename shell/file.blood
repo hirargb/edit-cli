@@ -123,14 +123,22 @@ pub fn name_of(path: str) -> str {
     match std.bytes.rfind_byte(path, '/') { .Some(p) => path[p + 1..path.len()].clone(), .None => path.clone() }
 }
 
-/// The words of a DOC, DOCX, RTF or ODT file, read by the tool that macOS has for it.
-fn document(path: str) -> Opened needs { std.sys.Process } fails { Refused } {
-    let cmd = std.sys.command("/usr/bin/textutil")
-    cmd.args = ["-convert", "txt", "-encoding", "UTF-8", "-stdout", path.clone()]
+/// The command that writes the words of a document: a tool of macOS, or pandoc on Linux.
+fn reader_of(linux: bool, path: str) -> std.sys.Command {
+    let cmd = std.sys.command(if linux { "/usr/bin/env" } else { "/usr/bin/textutil" })
+    cmd.args = if linux { ["pandoc", "--to", "plain", "--wrap", "none", path.clone()] }
+        else { ["-convert", "txt", "-encoding", "UTF-8", "-stdout", path.clone()] }
     cmd.timeout_ns = 60_000_000_000
-    let out = try { std.sys.Process.run(cmd)? } catch {
-        std.sys.IoError { .. } => fail Refused { why: "macOS could not start its document reader" },
-        std.sys.Nonzero { .. } => fail Refused { why: "macOS could not read this document" },
+    cmd
+}
+
+/// The words of a DOC, DOCX, RTF or ODT file.
+fn document(path: str) -> Opened needs { std.sys.Process } fails { Refused } {
+    let why = if on_linux() { "it needs pandoc, which reads DOCX, RTF and ODT" }
+        else { "macOS could not read this document" }
+    let out = try { std.sys.Process.run(reader_of(on_linux(), path))? } catch {
+        std.sys.IoError { .. } => fail Refused { why },
+        std.sys.Nonzero { .. } => fail Refused { why },
     }
     let stem = match std.bytes.rfind_byte(path, '.') { .Some(p) => path[0..p].clone(), .None => path.clone() }
     let to = "$stem.txt"

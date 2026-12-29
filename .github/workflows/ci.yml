@@ -28,21 +28,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # The version is the pin in workspace.blood. The checksum is the one in the release's SHA256SUMS.txt.
       - name: Compiler
-        env:
-          VERSION: 0.0.25
-          SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
-        run: |
-          grep -q "toolchain: \"$VERSION\"" workspace.blood
-          cd "$RUNNER_TEMP"
-          curl --fail --silent --show-error --location --retry 3 --output blood.tar.gz \
-            "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-macos-arm64.tar.gz"
-          echo "$SHA256  blood.tar.gz" | shasum -a 256 --check
-          mkdir toolchain && tar -xzf blood.tar.gz -C toolchain
-          blood=$(find "$PWD/toolchain" -type f -name blood | head -1)
-          mkdir -p "$HOME/.blood/bin" && ln -s "$blood" "$HOME/.blood/bin/blood"
-          "$HOME/.blood/bin/blood" --version
+        run: tools/compiler.sh
 
       # package.lock names the commit and the hash of each package, and it must stay as it is.
       - name: Packages
@@ -77,10 +64,60 @@ jobs:
         run: tools/brew.sh --try
 
       - name: Hand over
-        if: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
+          name: release-macos-arm64
+          path: out/pack/
+          if-no-files-found: error
+          retention-days: 5
+
+  # Linux has the terminal version only. The window library needs a graphics library that is not Blood's.
+  linux:
+    name: Linux ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: x64, runner: ubuntu-24.04 }
+          - { system: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      BLOOD_TOOLCHAIN_AUTO: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # musl makes one static file that needs nothing of the system. pandoc is for the test of documents.
+      - name: Tools of Ubuntu
+        run: sudo apt-get update -q && sudo apt-get install -q -y --no-install-recommends zsh musl-dev pandoc
+
+      - name: Compiler
+        run: tools/compiler.sh
+
+      - name: Packages
+        run: |
+          "$HOME/.blood/bin/blood" pkg fetch
+          git diff --exit-code
+
+      - name: Code tests
+        run: '"$HOME/.blood/bin/blood" test ./text ./editor ./shell'
+
+      - name: Build
+        run: tools/build.sh
+
+      - name: Terminal tests
+        run: python3 -I tests/real.py out/edit
+
+      - name: Pack
+        run: tools/pack.sh
+
+      - name: Hand over
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux-${{ matrix.system }}
           path: out/pack/
           if-no-files-found: error
           retention-days: 5

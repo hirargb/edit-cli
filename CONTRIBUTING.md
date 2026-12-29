@@ -1,59 +1,51 @@
 # Contributing
 
-Bug reports and pull requests are welcome.
+Thanks for wanting to help. Bug reports and pull requests are both welcome.
 
-## Report a bug
+## Reporting a bug
 
-Open an issue with `edit --version`, your macOS version, whether it was the window or `-t`, what you did and what happened. A small file that shows the problem helps most. Take private text out of it first.
+Open an issue with your version (`edit --version`), your system, whether you were in the window or the terminal, and what happened. A small file that shows the problem is the most useful thing you can send. Take anything private out of it first.
 
-## Build and test
+## Building and testing
 
-Build as in the [README](README.md#build-from-source). These need no other package:
+Build it as in the [README](README.md#build-from-source). Before you send a change, run:
 
 ```sh
-tools/check.sh                               # compile, lint, line and file length, code tests
-tools/test.sh                                # all of that, then the terminal and the window tests
-python3 -I tests/release.py                  # the release command, with a stand-in for GitHub
-tools/bench.sh                               # the work in a key, a scroll, a search and a frame
-python3 -I tests/compare.py out/edit         # the table in docs/BENCHMARKS.md, about three minutes
-python3 -I tests/soak.py out/edit            # 1,000 cycles in live windows: memory and processor time
-python3 -I tests/compare.py out/edit --million   # a text of 1,000,000 lines, about two minutes
-python3 -I tests/table_speed.py out/edit     # a CSV file of 1,000,000 rows: open, sort, filter
-python3 -I tests/scroll_speed.py out/edit    # scroll of code, of that table and of a long preview
-python3 -I tests/window_speed.py out/edit    # the window: start, key to frame, memory
-python3 -I tests/speed.py 'out/edit -t'      # the terminal version: start, keys, large files
-python3 -I tests/start_speed.py out/edit     # a start with a 200 MB file
+tools/check.sh    # lint, line and file length, code tests. A few seconds
+tools/test.sh     # the same, plus the terminal and window tests. Mac only
 ```
 
-The window tests open real windows behind all others and use a clipboard of their own. They do not take your keyboard.
+On Linux, run the code tests with `blood test ./text ./editor ./shell` and the terminal tests with `python3 -I tests/real.py out/edit`.
 
-## Where things are
+The window tests open real windows behind your other ones and use their own clipboard, so you can keep working.
 
-| Folder | What is in it |
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is laid out.
+
+## Measuring
+
+If your change is about speed or memory, say what you measured before and after.
+
+| Script | What it measures |
 | --- | --- |
-| `text/` | the text and what is known of it: lines and search, changes and undo, columns and wrapping, the order of rows, colours, the blocks and words of Markdown |
-| `editor/` | what each key and mouse action does, without disk, terminal or window |
-| `window/` | the second program: the window, its events, its picture, its table, its preview of Markdown, its bars and sheets |
-| `shell/` | the program around it: arguments, disk, clipboard, the loop of the terminal, and the start of the window |
-| `tests/` | drives the real program; `hands.m` plays true events into a window |
-| `tools/` | build, check, test, bench, and the release: pack, tag, Homebrew |
-
-A test file stands beside what it tests. `window/bench.blood` and `window/bench_page.blood` are what `tools/bench.sh` measures.
+| `tools/bench.sh` | Instructions for a keystroke, a scroll, a search and a frame |
+| `python3 -I tests/compare.py out/edit` | `edit -t` against other terminal editors, about 3 minutes |
+| `python3 -I tests/compare.py out/edit --million` | The same with 1,000,000 lines, about 2 minutes |
+| `python3 -I tests/table_speed.py out/edit` | Opening, sorting and filtering 1,000,000 CSV rows |
+| `python3 -I tests/scroll_speed.py out/edit` | Scrolling code, a table and a long preview |
+| `python3 -I tests/window_speed.py out/edit` | Window start, keystroke to frame, memory |
+| `python3 -I tests/soak.py out/edit` | Memory and CPU over 1,000 cycles in live windows |
 
 ## Pull requests
 
-- One change for each pull request, with a test that fails without it.
-- `tools/check.sh` must say "good".
-- If it is about speed or memory, say what you measured, before and after.
-- Libraries come only from Blood's own repository.
-- `main` takes no force push.
+- Keep a pull request to one change, with a test that fails without it.
+- `tools/check.sh` has to say `check: good`.
+- Don't add libraries from outside Blood's own repository.
 
-## Release
+By contributing you agree that your work is released under the [MIT license](LICENSE).
+
+## Making a release
 
 1. Set the version in `package.blood`, `window/package.blood` and `shell/main.blood`, and merge that.
-2. Run `tools/release.sh --rehearse`. GitHub tests and packs `main`, and publishes nothing.
-3. Run `tools/release.sh`. It looks whether `main` is ready, asks you to type the version, and pushes the tag.
-
-GitHub then runs all tests again, and puts the programs that passed them into a release with their SHA-256. `tools/pack.sh` makes the same pack on your Mac.
-
-4. When the release is there, run `tools/brew.sh`. It writes `Formula/edit-cli.rb` for the new version. Set the version in the download commands of the README too. Merge that, and Homebrew installs it.
+2. Run `tools/release.sh --rehearse`. GitHub builds, tests and packs everything but publishes nothing.
+3. Run `tools/release.sh`. It checks that `main` is ready, asks you to type the version and pushes the tag. GitHub does the rest.
+4. Once the release is up, run `tools/brew.sh`. It updates the Homebrew formula. Change the version in the README's download command and merge both.

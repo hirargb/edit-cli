@@ -70,7 +70,7 @@ fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
             let .Some(act) = a.hear(ev, u, mut paste) else { continue }
             fresh = true
             if act is .Quit { return .None }
-            a.act(act, mut seen)
+            if act is .Copy { a.copied(mut h, u) } else { a.act(act, mut seen) }
         }
     }
     .None
@@ -104,13 +104,25 @@ fn App.hear(mut a: App, ev: terminal.Event, u: terminal.Screen, mut paste: Vec<u
     .Some(.None)
 }
 
+/// Over ssh the clipboard that counts is on the other side, and only the terminal reaches it.
+fn App.copied(mut a: App, mut h: terminal.Host, u: terminal.Screen) needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+} {
+    match clip_write(a.clip) {
+        .Done => (),
+        .Told(why) => a.say(why, true),
+        .AskTerminal => {
+            let _ = h.write(terminal.clip_seq_for(a.clip, u.caps.mux))
+        },
+    }
+}
+
 /// Does what the editor cannot do by itself.
 fn App.act(mut a: App, act: Act, mut seen: Seen) needs {
     std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, std.tasks.Tasks,
 } {
     match act {
-        .None | .Quit | .Open { .. } => (),
-        .Copy => if clip_write(a.clip) is .Some(why) { a.say(why, true) },
+        .None | .Quit | .Open { .. } | .Copy => (),
         .Paste => {
             let t = clip_read() ?? ""
             a.paste(if t == "" { a.clip.clone() } else { t })

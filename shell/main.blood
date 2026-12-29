@@ -1,7 +1,17 @@
 /// `edit`: a small, fast text editor. The command opens a window, or stays in the terminal with -t.
 namespace edit
 
-const HELP: str = "A small, fast text editor for macOS.
+/// Linux has no window yet, so its help says nothing of one.
+fn help(linux: bool) -> str {
+    let system = if linux { "Linux" } else { "macOS" }
+    let options = if linux { "" } else {
+        "  -t, --terminal       edit in the terminal instead of a window
+  -w, --wait           return when the window closes, for git and other tools
+"
+    }
+    let documents = if linux { "DOCX,\nRTF and ODT files if pandoc is there." }
+        else { "DOC, DOCX,\nRTF and ODT files." }
+    "A small, fast text editor for $system.
 
 Usage: edit [options] [+LINE] [FILE]
 
@@ -11,19 +21,18 @@ Usage: edit [options] [+LINE] [FILE]
   edit                 start an empty text
 
 Options:
-  -t, --terminal       edit in the terminal instead of a window
-  -w, --wait           return when the window closes, for git and other tools
-  -v, --version        print the version
+$options  -v, --version        print the version
   -h, --help           print this help
   --                   take the next word as a file name, even if it starts with -
 
-It opens code, JSON, CSV, TSV, Markdown and plain text, and the text of DOC, DOCX,
-RTF and ODT files. Press F1 in the editor to see the keys.
+It opens code, JSON, CSV, TSV, Markdown and plain text, and the text of $documents
+Press F1 in the editor to see the keys.
 
 https://github.com/hirargb/edit-cli
 "
+}
 
-const VERSION: str = "edit 0.4.0\n"
+const VERSION: str = "edit 0.5.0\n"
 
 pub fn main() -> u8 {
     provide {
@@ -47,9 +56,9 @@ fn run(args: Vec<str>) -> u8 needs {
         wrong("$why. See `edit --help`.")
         return 2
     } }
-    if asked.help { return tell(HELP) }
+    if asked.help { return tell(help(on_linux())) }
     if asked.version { return tell(VERSION) }
-    if !asked.terminal { return launch(asked) }
+    if !asked.terminal && !on_linux() { return launch(asked) }
     let seen = Seen {}
     let a = try { opened(asked, mut seen)? } catch { Refused { why } => {
         wrong("${asked.file} did not open: $why.")
