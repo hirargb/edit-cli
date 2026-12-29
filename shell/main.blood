@@ -23,6 +23,7 @@ pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.ProcSys,
         std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+        std.tasks.PoolTasks,
     } { run(std.os.args()) }
 }
 
@@ -34,7 +35,7 @@ pub fn wrong(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("edit: $
 
 fn run(args: Vec<str>) -> u8 needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Signals,
-    terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
+    terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
     if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") { return tell(HELP) }
     if args.len() == 1 && args[0] == "--version" { return tell(VERSION) }
@@ -72,11 +73,13 @@ fn launch(asked: Asked) -> u8 needs {
 }
 
 /// The editor with the file that was asked for, at its line.
-pub fn opened(asked: Asked, mut seen: Seen) -> App needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+pub fn opened(asked: Asked, mut seen: Seen) -> App needs {
+    std.sys.Fs, std.sys.Process, std.tasks.Tasks,
+} fails { Refused } {
     if asked.file == "" { return App.new("", "", "") }
     let Opened { text, path, name, ask_name, note, seen: at } = open_file(asked.file)?
     seen = at
-    let a = App.new(move text, path, name)
+    let a = App.on(Doc.load(move text), path, name)
     a.ask_name = ask_name
     a.say(note, false)
     if asked.line > 0 { a.cur.line = min(asked.line, a.doc.lines) - 1 }

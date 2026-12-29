@@ -1,0 +1,91 @@
+/// The cells of a table: where they are in a line, and which one goes before another.
+namespace edit
+
+/// How the cells of a column stand to each other: numbers by their size, then words, then empty cells.
+@derive(Copy, Eq)
+pub enum Worth { Number, Word, Empty }
+
+/// The bytes of field `k` of the line `b[a..e]`. A line with fewer fields gives an empty one at its end.
+pub fn field_span(b: [u8], a: u64, e: u64, cut: u8, k: u64) -> (u64, u64) {
+    let at = a
+    let start = a
+    let left = k
+    let quoted = false
+    loop {
+        at = std.bytes.find_byte2(b, at, e, cut, '"')
+        if at >= e { return if left == 0 { (start, e) } else { (e, e) } }
+        if b[at] == '"' { quoted = !quoted }
+        else if !quoted {
+            if left == 0 { return (start, at) }
+            left -= 1
+            start = at + 1
+        }
+        at += 1
+    }
+}
+
+/// A cell without the blanks and the quotes round it.
+fn bare(b: [u8], from: u64, to: u64) -> (u64, u64) {
+    let x = from
+    let y = to
+    while x < y && blank(b[x]) { x += 1 }
+    while y > x && (blank(b[y - 1]) || b[y - 1] == '\r') { y -= 1 }
+    if y - x >= 2 && b[x] == '"' && b[y - 1] == '"' { (x + 1, y - 1) } else { (x, y) }
+}
+
+/// The number that a cell holds, when it holds nothing else: 12, -3.5, 1,200 or 4%.
+fn number_in(b: [u8], from: u64, to: u64) -> Option<f64> {
+    let i = from
+    let minus = i < to && b[i] == '-'
+    if i < to && (b[i] == '-' || b[i] == '+') { i += 1 }
+    let whole: u64 = 0
+    let digits: u64 = 0
+    let part: f64 = 1.0
+    let point = false
+    while i < to {
+        let c = b[i]
+        if c >= '0' && c <= '9' {
+            // More digits than this do not fit, and then the cell is a name rather than an amount.
+            if digits >= 18 { return .None }
+            whole = whole * 10 + (c - '0').to_u64()
+            digits += 1
+            if point { part *= 10.0 }
+        } else if c == '.' && !point { point = true }
+        else if c == ',' && !point && digits > 0 && i + 3 < to { }
+        else if c == '%' && i + 1 == to && digits > 0 { }
+        else { return .None }
+        i += 1
+    }
+    if digits == 0 { return .None }
+    let x = whole.to_f64() / part
+    .Some(if minus { -x } else { x })
+}
+
+/// What a cell is sorted by first: its kind, and a number that grows with its worth. For a word
+/// that number is its first eight letters, without notice of case.
+pub fn weigh(b: [u8], from: u64, to: u64) -> (Worth, u64) {
+    let (x, y) = bare(b, from, to)
+    if x >= y { return (.Empty, 0) }
+    if number_in(b, x, y) is .Some(n) {
+        let bits = (n + 0.0).to_bits()
+        let top: u64 = 1 << 63
+        return (.Number, if bits & top != 0 { ~bits } else { bits | top })
+    }
+    let k: u64 = 0
+    for i in 0..8 { k = (k << 8) | (if x + i < y { lower(b[x + i]) } else { 0 }).to_u64() }
+    (.Word, k)
+}
+
+/// Compares two words whole, without notice of case.
+pub fn words_order(p: [u8], q: [u8]) -> Ordering {
+    let (a, ae) = bare(p, 0, p.len())
+    let (b, be) = bare(q, 0, q.len())
+    while a < ae && b < be {
+        let x = lower(p[a])
+        let y = lower(q[b])
+        if x != y { return if x < y { .Less } else { .Greater } }
+        a += 1
+        b += 1
+    }
+    if ae - a == be - b { .Equal } else if a == ae { .Less } else { .Greater }
+}

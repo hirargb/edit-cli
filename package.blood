@@ -3,7 +3,7 @@ Package {
     name: "edit"
     version: "0.4.0"
     entry: "edit.main"
-    caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty]
     ffi: Ffi {}
     deps: [
         Dep { name: "syntax", source: .Blood }

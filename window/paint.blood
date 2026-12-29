@@ -12,19 +12,25 @@ fn fill(mut v: ui.View<Said>, x: f32, y: f32, wide: f32, high: f32, color: ui.Co
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, wide, high), fill: color, radius })
 }
 
-/// The rows of the text. Grounds are drawn before letters by the library itself.
+/// The text, or what stands in its place.
 fn Win.text(w: Win, mut v: ui.View<Said>, c: Skin) {
-    let a = w.app
     let b = edit.Brush { alone: true }
+    if w.app.table.cut != 0 { w.grid(mut v, mut b, c) } else { w.lines(mut v, mut b, c) }
+    let a = w.app
+    w.thumb(mut v, c, a.top.line.to_f32(), a.shown().to_f32(), a.high().to_f32())
+}
+
+/// The rows of the text. Grounds are drawn before letters by the library itself.
+fn Win.lines(w: Win, mut v: ui.View<Said>, mut b: edit.Brush, c: Skin) {
+    let a = w.app
     let gut = a.gutter()
     let high = w.room()
-    let k = edit.Ink { lex: syntax.start("") }
-    if a.table.cut == 0 { k = a.colours.near(a.doc, a.top.line) }
-    let line = if a.table.cut != 0 { edit.max(a.top.line, 1) } else { a.top.line }
-    let y = a.head().to_f32() * w.lh - w.off
+    let k = a.colours.near(a.doc, a.top.line)
+    let line = a.top.line
+    let y = -w.off
     let skip = a.top.col
     while y < high && line < a.doc.lines {
-        if a.table.cut == 0 { k.line(a.kind, a.doc.line(line), mut b.spans) } else { b.spans.clear() }
+        k.line(a.kind, a.doc.line(line), mut b.spans)
         a.rows_at(line, mut b.rows)
         let n = b.rows.len()
         for r in edit.min(skip, n - 1)..n {
@@ -35,21 +41,17 @@ fn Win.text(w: Win, mut v: ui.View<Said>, c: Skin) {
         skip = 0
         line += 1
     }
-    if a.table.cut != 0 {
-        // The names of the columns stay in view, over what goes by under them.
-        b.spans.clear()
-        a.rows_at(0, mut b.rows)
-        w.row(mut v, mut b, c, 0, 0, 1, 0.0, gut)
-        fill(mut v, 0.0, w.lh - 1.0, w.w, 1.0, c.line, 0.0)
-    }
-    // The rail at the side shows where the view is.
-    if a.doc.lines > a.high() {
-        let n = a.doc.lines.to_f32()
-        let size = high * a.high().to_f32() / n
-        if size < 28.0 { size = 28.0 }
-        let at = (high - size) * a.top.line.to_f32() / (if n > 1.0 { n - 1.0 } else { 1.0 })
-        fill(mut v, w.w - 9.0, at + 2.0, 6.0, size - 4.0, c.thumb, 3.0)
-    }
+}
+
+/// The rail at the side shows where the view is: `size` of `all` rows from `top` on.
+fn Win.thumb(w: Win, mut v: ui.View<Said>, c: Skin, top: f32, all: f32, size: f32) {
+    if all <= size { return }
+    let high = w.room()
+    let long = high * size / all
+    if long < 28.0 { long = 28.0 }
+    let part = top / (if all > 1.0 { all - 1.0 } else { 1.0 })
+    let at = (high - long) * (if part > 1.0 { 1.0 } else { part })
+    fill(mut v, w.w - 9.0, at + 2.0, 6.0, long - 4.0, c.thumb, 3.0)
 }
 
 fn Win.row(w: Win, mut v: ui.View<Said>, mut b: edit.Brush, c: Skin, line: u64, r: u64, n: u64, y: f32, gut: u64) {

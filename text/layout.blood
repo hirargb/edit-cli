@@ -10,14 +10,33 @@ pub struct Glyph { pub at: u64, pub end: u64, pub x: u64, pub w: u64, pub kind: 
 pub enum GlyphKind { Text, Tab, Control, Bar, Hidden }
 
 pub const TAB: u64 = 4
-const GAP: u64 = 3
+pub const GAP: u64 = 3
 
 /// How a file of columns is laid out. `cut` is 0 when the file is shown as plain text.
-pub struct Table { pub cut: u8 = 0, pub widths: Vec<u64> = [] }
+pub struct Table {
+    pub cut: u8 = 0
+    pub widths: Vec<u64> = []
+    /// Columns of amounts, which stand at the right.
+    pub right: Vec<bool> = []
+}
 
 /// Goes through a line from left to right.
 @derive(Copy)
 pub struct Walk { pub at: u64, pub x: u64 = 0, pub field: u64 = 0, pub left: u64 = 0, pub quoted: bool = false }
+
+/// At the start of a cell of amounts: goes on so far that its text ends at the right.
+fn Walk.settle(mut w: Walk, s: str, t: Table) {
+    if w.field >= t.right.len() || !t.right[w.field] || w.field >= t.widths.len() { return }
+    let (from, to) = field_span(s, w.at, s.len(), t.cut, 0)
+    w.x = w.left + less(t.widths[w.field], ui.tokens.str_width_with(s[from..to], .Unicode))
+}
+
+/// The start of a row at the byte `from` of its line.
+fn walk_from(s: str, from: u64, t: Table) -> Walk {
+    let w = Walk { at: from }
+    if t.cut != 0 { w.settle(s, t) }
+    w
+}
 
 /// The end and the width of the character at `at`.
 pub fn char_at(s: str, at: u64) -> (u64, u64) {
@@ -37,6 +56,7 @@ pub fn Walk.next(mut w: Walk, s: str, t: Table) -> Glyph {
             let wide: u64 = if w.field < t.widths.len() { t.widths[w.field] } else { w.x - w.left }
             let bar = w.left + wide + 1
             w = Walk { at: at + 1, x: w.left + wide + GAP, field: w.field + 1, left: w.left + wide + GAP }
+            w.settle(s, t)
             return Glyph { at, end: at + 1, x: bar, w: 1, kind: .Bar }
         }
         let (end, n) = if b < ' ' { (at + 1, 1u64) } else { char_at(s, at) }
@@ -77,7 +97,7 @@ fn even(s: str, from: u64, to: u64, t: Table) -> bool {
 /// The column of a byte of the line, counted from `from`.
 pub fn x_of(s: str, from: u64, byte: u64, t: Table) -> u64 {
     if even(s, from, byte, t) { return byte - from }
-    let w = Walk { at: from }
+    let w = walk_from(s, from, t)
     while w.at < byte && w.at < s.len() {
         let g = w.next(s, t)
         if g.end > byte { return g.x }
@@ -88,7 +108,7 @@ pub fn x_of(s: str, from: u64, byte: u64, t: Table) -> u64 {
 /// The byte whose character stands at a column, or the end of the row.
 pub fn byte_at(s: str, from: u64, to: u64, x: u64, t: Table) -> u64 {
     if from + x < to && even(s, from, from + x, t) { return from + x }
-    let w = Walk { at: from }
+    let w = walk_from(s, from, t)
     while w.at < to {
         let g = w.next(s, t)
         if g.kind is .Hidden { continue }
@@ -101,7 +121,7 @@ pub fn byte_at(s: str, from: u64, to: u64, x: u64, t: Table) -> u64 {
 pub fn seen(s: str, from: u64, to: u64, left: u64, right: u64, t: Table, mut out: Vec<Glyph>) {
     out.clear()
     let skips = left > 0 && from + left < to && even(s, from, from + left, t)
-    let w = if skips { Walk { at: from + left, x: left } } else { Walk { at: from } }
+    let w = if skips { Walk { at: from + left, x: left } } else { walk_from(s, from, t) }
     while w.at < to {
         let g = w.next(s, t)
         if g.x >= right { break }

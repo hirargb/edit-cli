@@ -4,12 +4,13 @@ namespace edit.window
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.os.Libc, ui.WindowHost,
+        std.tasks.PoolTasks,
     } { run(std.os.args()) }
 }
 
 /// `edit` starts this program and has looked at the words of the command already.
 fn run(args: Vec<str>) -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, ui.WindowHost,
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
 } {
     let .Some(asked) = edit.ask(args, { p => edit.seen_of(p).there }) else { return 2 }
     let seen = edit.Seen {}
@@ -43,7 +44,7 @@ fn looks(s: Win) -> ui.app.WindowSpec {
 }
 
 fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost,
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
 } {
     a.window = true
     let w = Win { app: move a, seen, light: light() }
@@ -73,6 +74,7 @@ fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
                     other => { act = s.take(move other); cmds.focus(spot()) },
                 }
                 if s.act(act) { cmds.quit() }
+                s.app.arrange()
                 s.ready()
             } },
         )
@@ -96,7 +98,7 @@ fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
 
 /// Does what the editor cannot do by itself. Whether the window must close.
 fn Win.act(mut w: Win, act: edit.Act) -> bool needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost,
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
 } {
     match act {
         .None => (),

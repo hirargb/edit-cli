@@ -1,7 +1,7 @@
 /// The sheets over the text: the keys, and the questions.
 namespace edit.window
 
-pub const MAC_KEYS: [(str, str); 22] = [
+pub const MAC_KEYS: [(str, str); 24] = [
     ("Cmd S", "Save"),
     ("Cmd Shift S", "Save under another name"),
     ("Cmd O", "Open another file"),
@@ -23,6 +23,8 @@ pub const MAC_KEYS: [(str, str); 22] = [
     ("Cmd E", "Wrap long lines or let them run on"),
     ("Cmd J", "Lay out JSON and check it"),
     ("Cmd T", "CSV as a table or as text"),
+    ("Cmd I", "Sort a table by the column of the cursor"),
+    ("Cmd U", "Show only the rows that hold a text"),
     ("Cmd +, -, 0", "Larger, smaller, usual letters"),
 ]
 

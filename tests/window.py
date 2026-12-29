@@ -148,6 +148,20 @@ def shows_a_table_and_edits_a_cell(t):
     same(t.read("a.csv").split("\n")[1], "Ada,X,12")
 
 @test
+def sorts_and_filters_a_table(t):
+    rows = [f"Person {i},Town {i % 7},{i * 37 % 101}" for i in range(1, 90)]
+    f = t.file("a.csv", "name,city,amount\n" + "\n".join(rows) + "\n")
+    # A click on the name of the third column, twice: the largest amount is the first row.
+    head = "down 225 39\nup 225 39\nwait 60\n"
+    t.go(head + t.shot("up") + "\n" + head + t.shot("down") + "\ntype X\nkey 0 c u\ntype town 3\nwait 60\n" + t.shot("filter")
+         + "\nkey 0 - enter\ntype Y\nkey 0 - esc\n" + OUT, f)
+    got = t.read("a.csv").split("\n")[1:-1]
+    by = sorted(range(89), key=lambda i: -int(rows[i].split(",")[2]))
+    first = next(i for i in by if "Town 3" in rows[i])
+    want = list(rows); want[by[0]] = "X" + want[by[0]]; want[first] = "Y" + want[first]
+    same("\n".join(got), "\n".join(want))
+
+@test
 def saves_under_a_name(t):
     t.go("type hello\nkey 0 c s\n" + t.shot("name") + "\nkey 0 c a\ntype " + os.path.join(t.dir, "new.txt") + "\nkey 0 - enter\nwait 100\ntitle\nkey 0 c w\nwait 300")
     same(t.read("new.txt"), "hello")

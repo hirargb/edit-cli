@@ -1,0 +1,123 @@
+/// The rows of a table as they are shown: sorted by a column, or only those that hold a text.
+/// `App.top.line` counts the rows of the view, and the cursor always counts the lines of the text.
+namespace edit
+
+/// Whether the rows stand in an order of their own. An order that was made for other lines waits for `arrange`.
+pub fn App.ordered(a: App) -> bool { a.order.on && a.order.of == a.doc.lines }
+
+/// How many rows the view has, with the one that names the columns.
+pub fn App.shown(a: App) -> u64 { if a.ordered() { a.order.rows.len() + 1 } else { a.doc.lines } }
+
+/// The line of the text that is row `row` of the view.
+pub fn App.line_at(a: App, row: u64) -> u64 {
+    if !a.ordered() || row == 0 { return min(row, a.doc.lines - 1) }
+    if a.order.rows.len() == 0 { return 0 }
+    a.order.rows[min(row, a.order.rows.len()) - 1].to_u64()
+}
+
+fn App.hidden(a: App, line: u64) -> bool { a.ordered() && line > 0 && a.order.back[line] == HIDDEN }
+
+/// The row of the view that shows a line.
+pub fn App.row_at(a: App, line: u64) -> u64 {
+    if !a.ordered() || line == 0 { return line }
+    if a.hidden(line) { 1 } else { a.order.back[line].to_u64() + 1 }
+}
+
+/// The line that is shown below or above another one.
+fn App.beside(a: App, line: u64, way: Way) -> Option<u64> {
+    let row = a.row_at(line)
+    if way is .Up { return if row > 0 { .Some(a.line_at(row - 1)) } else { .None } }
+    if row + 1 < a.shown() { .Some(a.line_at(row + 1)) } else { .None }
+}
+
+/// Sorts by a column: smallest first, then largest first, then as the file has it.
+pub fn App.sort_by(mut a: App, field: u64) {
+    a.order.by = match a.order.by {
+        .Some(s) => if s.field != field { .Some(Sort { field }) }
+            else if s.down { .None }
+            else { .Some(Sort { field, down: true }) },
+        .None => .Some(Sort { field }),
+    }
+    a.order.stale = true
+    let name = a.doc.cell_of(0, a.table.cut, field).trim()
+    a.say(match a.order.by {
+        .Some(s) => "Sorted by $name, ${if s.down { "largest" } else { "smallest" }} first. The file keeps its order.",
+        .None => "In the order of the file",
+    }, false)
+}
+
+fn App.sort_here(mut a: App) {
+    if a.table.cut == 0 { a.say("Only a table can be sorted.", true); return }
+    let (f, _, _) = field_at(a.doc.line(a.cur.line), a.table.cut, a.cur.col)
+    a.sort_by(f)
+}
+
+/// Sorts by the column whose name stands under a column of the screen.
+pub fn App.sort_under(mut a: App, col: u64) {
+    if col < a.gutter() { return }
+    let x = col - a.gutter() + a.left
+    let from: u64 = 0
+    for f in 0..a.doc.commas(0, a.table.cut) + 1 {
+        from += (if f < a.table.widths.len() { a.table.widths[f] } else { 0 }) + GAP
+        if x < from { a.sort_by(f); return }
+    }
+}
+
+/// Where the arrow of the sorted column stands, right after the room of its name, and which one it is.
+pub fn App.sign_at(a: App) -> Option<(u64, str)> {
+    if !a.ordered() { return .None }
+    let s = a.order.by?
+    let x: u64 = 0
+    for f in 0..min(s.field, a.table.widths.len()) { x += a.table.widths[f] + GAP }
+    if s.field < a.table.widths.len() { x += a.table.widths[s.field] }
+    .Some((x, if s.down { "\u{2193}" } else { "\u{2191}" }))
+}
+
+fn App.ask_filter(mut a: App) {
+    if a.table.cut == 0 { a.say("Only the rows of a table can be filtered.", true); return }
+    let t = a.order.only.clone()
+    a.open_bar(.Filter, t)
+    a.all = a.input != ""
+}
+
+/// All rows again, in the order of the file.
+fn App.show_all(mut a: App) { if a.order.on { a.order.by = .None; a.order.only = ""; a.order.stale = true } }
+
+/// Puts the rows in the order that is asked for. The loops call it after each key and before the draw.
+pub fn App.arrange(mut a: App) needs { std.tasks.Tasks } {
+    let asked = a.order.stale
+    if a.table.cut == 0 { if a.order.on { a.order = Order {} }; return }
+    if !asked && !a.order.on { return }
+    if !asked && a.order.of == a.doc.lines {
+        // A search or a line number may lead to a row that the filter hides.
+        if a.hidden(a.cur.line) { a.order = Order {}; a.follow(); a.say("All rows are shown again.", false) }
+        return
+    }
+    a.order.stale = false
+    if a.order.by is .None && a.order.only == "" {
+        a.order = Order {}
+        a.follow()
+        if a.mode is .Filter { a.note = "" }
+        return
+    }
+    a.order.rows = a.doc.arranged(a.table.cut, a.order.by, a.order.only)
+    let back: Vec<u32> = Vec.filled(a.doc.lines, HIDDEN)
+    for i in 0..a.order.rows.len() { back[a.order.rows[i].to_u64()] = i.to_u32() }
+    a.order.back = move back
+    a.order.of = a.doc.lines
+    a.order.on = true
+    if asked {
+        // The view starts at its first row, and so does the cursor.
+        a.go(Pos { line: a.line_at(1), col: 0 }, false)
+        a.top = Pos { line: 1, col: 0 }
+    }
+    a.follow()
+    if a.mode is .Filter { a.say(a.rows_told(), a.order.rows.len() == 0) }
+}
+
+/// How many lines there are, and how many of the rows are shown.
+pub fn App.rows_told(a: App) -> str {
+    let n = a.lines_told()
+    if a.ordered() && a.order.only != "" { return "${grouped(a.order.rows.len())} of ${counted(less(n, 1), "row")}" }
+    counted(n, "line")
+}

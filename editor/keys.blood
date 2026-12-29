@@ -40,8 +40,8 @@ fn App.plain(mut a: App, code: u32, mods: u8) {
     match code {
         KEY_LEFT => if alt { a.go(a.word(false), keep) } else { a.step_left(keep) },
         KEY_RIGHT => if alt { a.go(a.word(true), keep) } else { a.step_right(keep) },
-        KEY_UP => if alt { a.carry(false) } else { a.vertical(.Up, 1, keep) },
-        KEY_DOWN => if alt { a.carry(true) } else { a.vertical(.Down, 1, keep) },
+        KEY_UP => if alt && !a.ordered() { a.carry(false) } else { a.vertical(.Up, 1, keep) },
+        KEY_DOWN => if alt && !a.ordered() { a.carry(true) } else { a.vertical(.Down, 1, keep) },
         KEY_PAGE_UP => a.vertical(.Up, max(1, a.high() - 1), keep),
         KEY_PAGE_DOWN => a.vertical(.Down, max(1, a.high() - 1), keep),
         KEY_HOME => a.go(a.home_of(), keep),
@@ -50,9 +50,11 @@ fn App.plain(mut a: App, code: u32, mods: u8) {
         KEY_TAB => a.tab(keep),
         KEY_BACKSPACE => if alt { a.erase(a.word(false)) } else if !a.erase_pair() { a.erase(a.back_to()) },
         KEY_DELETE => { a.owed = 0; a.erase(if alt { a.word(true) } else { a.next() }) },
-        KEY_ESCAPE => { a.mark = .None; a.query = "" },
+        KEY_ESCAPE => { a.mark = .None; a.query = ""; a.show_all() },
         KEY_F1 => { a.mode = .Help },
         _ => if alt && (code == 'b' || code == 'f') { a.go(a.word(code == 'f'), keep) }
+            // A terminal cannot tell Ctrl I from Tab.
+            else if alt && code == 's' { a.sort_here() }
             else if !alt && is_letter(code) { a.letter(code) },
     }
 }
@@ -70,7 +72,7 @@ fn App.command(mut a: App, code: u32, mods: u8) -> Act {
         'c' => { a.take(false); return .Copy },
         'x' => { a.take(true); return .Copy },
         'v' => return .Paste,
-        'a' => { a.mark = .Some(Pos {}); a.cur = a.doc.end(); a.last = .Other },
+        'a' => a.select_all(),
         'f' => a.ask_find(),
         'g' => if !(a.window && cmd && a.query != "") { a.open_bar(.Line, "") }
             else if shift { a.step_back() }
@@ -81,6 +83,8 @@ fn App.command(mut a: App, code: u32, mods: u8) -> Act {
         'n' => a.look_on(),
         'p' => a.step_back(),
         't' => a.toggle_table(),
+        'i' => a.sort_here(),
+        'u' => a.ask_filter(),
         'e' => a.toggle_wrap(),
         'j' => a.format(),
         'd' => a.double(),

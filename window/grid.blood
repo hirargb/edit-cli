@@ -1,0 +1,59 @@
+/// A table: the names of the columns over the rows, lines between the cells, and a frame round the
+/// cell of the cursor. Only the rows that are seen are read.
+namespace edit.window
+
+fn Win.grid(w: Win, mut v: ui.View<Said>, mut b: edit.Brush, c: Skin) {
+    let a = w.app
+    let gut = a.gutter()
+    let high = w.room()
+    let y = w.lh - w.off
+    b.spans.clear()
+    for r in edit.max(a.top.line, 1)..a.shown() {
+        if y >= high { break }
+        a.rows_at(0, mut b.rows)
+        w.row(mut v, mut b, c, a.line_at(r), 0, 1, y, gut)
+        fill(mut v, 0.0, y + w.lh - 1.0, w.w - RAIL, 1.0, c.row, 0.0)
+        y += w.lh
+    }
+    let down = if y < high { y } else { high }
+    let x = gut.to_f32() * w.cw - w.cw
+    fill(mut v, x, 0.0, 1.0, down, c.line, 0.0)
+    w.head(mut v, mut b, c, gut)
+    w.frame(mut v, c, gut)
+}
+
+/// The names of the columns stay in view, over what goes by under them.
+fn Win.head(w: Win, mut v: ui.View<Said>, mut b: edit.Brush, c: Skin, gut: u64) {
+    fill(mut v, 0.0, 0.0, w.w, w.lh, c.panel, 0.0)
+    w.row(mut v, mut b, c, 0, 0, 1, 0.0, gut)
+    fill(mut v, 0.0, w.lh - 1.0, w.w, 1.0, c.line, 0.0)
+    if w.app.sign_at() is .Some(at) {
+        let (col, sign) = at
+        if col < w.app.left { return }
+        let x = (gut + col - w.app.left).to_f32() * w.cw
+        write(mut v, sign, x, 0.0, w.cw * 2.0, w.lh, w.size, c.mark)
+    }
+}
+
+/// The frame round the cell of the cursor.
+fn Win.frame(w: Win, mut v: ui.View<Said>, c: Skin, gut: u64) {
+    let a = w.app
+    let row = a.row_at(a.cur.line)
+    if !(a.mode is .Edit) || (row > 0 && row < a.top.line) { return }
+    let y = if row == 0 { 0.0 } else { (row - a.top.line + 1).to_f32() * w.lh - w.off }
+    if y >= w.room() || (row > 0 && y < w.lh * 0.5) { return }
+    let (field, _, _) = edit.field_at(a.doc.line(a.cur.line), a.table.cut, a.cur.col)
+    let from: u64 = 0
+    for f in 0..edit.min(field, a.table.widths.len()) { from += a.table.widths[f] + edit.GAP }
+    let wide = if field < a.table.widths.len() { a.table.widths[field] } else { 1 }
+    if from + wide < a.left { return }
+    // From line to line: half a letter goes to each side of the text.
+    let x = (gut.to_f32() + from.to_f32() - a.left.to_f32() - 1.0) * w.cw - w.cw * 0.5
+    let left = gut.to_f32() * w.cw - w.cw
+    let lead = if from == 0 { w.cw * 0.5 } else { 0.0 }
+    let start = if x + lead < left { left } else { x + lead }
+    let end = x + (wide.to_f32() + 3.0) * w.cw
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(start, y, end - start, w.lh - 1.0), fill: ui.Color.clear(), border_w: 1.5, border_color: c.mark,
+    })
+}

@@ -1,0 +1,151 @@
+/// The rows of a table in another order, or only some of them. The text itself stays as it is:
+/// an order is a list of its lines. A large table is read and sorted by all cores.
+namespace edit
+
+@derive(Copy, Eq)
+pub struct Sort { pub field: u64, pub down: bool = false }
+
+pub struct Order {
+    /// What is asked for: a column to sort by, and a text that a row must hold.
+    pub by: Option<Sort> = .None
+    pub only: str = ""
+    /// Something else is asked for than what `rows` holds.
+    pub stale: bool = false
+    pub on: bool = false
+    /// How many lines the text had.
+    pub of: u64 = 0
+    /// The lines that are shown, without the first one, which names the columns.
+    pub rows: Vec<u32> = []
+    /// For each line of the text its place in the view, or `HIDDEN`.
+    pub back: Vec<u32> = []
+}
+
+pub const HIDDEN: u32 = 0xFFFF_FFFF
+
+/// A row and what it is sorted by.
+@derive(Copy)
+struct Key { worth: u64, line: u32, kind: Worth }
+
+/// Some chunks of a text that lie one after the other.
+@derive(Copy)
+struct Run { from: u64, to: u64 }
+
+/// Fewer lines than this are sorted at once, without other threads.
+const FEW: u64 = 20000
+
+/// The lines of a table that hold `only`, sorted by a column when `by` names one.
+pub fn Doc.arranged(d: Doc, cut: u8, by: Option<Sort>, only: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let runs = d.runs(if d.lines < FEW { 1 } else { std.tasks.Tasks.width() })
+    let out: Vec<u32> = []
+    let .Some(s) = by else {
+        let parts = std.tasks.par_map(runs.view_of(), |r: Run| -> Vec<u32> {
+            let mine: Vec<u32> = []
+            d.each_row(r, only, { line, _b, _a, _e => mine.push(line.to_u32()) })
+            mine
+        })
+        for p in parts { out.append_copy(p) }
+        return out
+    }
+    let parts = std.tasks.par_map(runs.view_of(), |r: Run| -> Vec<Key> {
+        let mine = d.keys(r, cut, s.field, only)
+        mine.sort_unstable_by({ x, y => d.order_of(cut, s, x, y) })
+        mine
+    })
+    while parts.len() > 1 {
+        let pairs: Vec<u64> = []
+        for i in 0..(parts.len() + 1) / 2 { pairs.push(i * 2) }
+        parts = std.tasks.par_map(pairs.view_of(), |i: u64| -> Vec<Key> {
+            if i + 1 < parts.len() { d.merged(cut, s, parts[i], parts[i + 1]) } else { parts[i].clone() }
+        })
+    }
+    for p in parts { for k in p { out.push(k.line) } }
+    out
+}
+
+/// Shares the chunks of a text out into at most `n` runs.
+fn Doc.runs(d: Doc, n: u64) -> Vec<Run> {
+    let all = d.chunks.len()
+    let out: Vec<Run> = []
+    let from: u64 = 0
+    for i in 1..n + 1 {
+        let to = all * i / n
+        if to > from { out.push(Run { from, to }) }
+        from = max(from, to)
+    }
+    out
+}
+
+/// Gives `f` each row of the run that holds `only`: its line, and where it is in its piece. The
+/// line with the names of the columns and an empty last line are no rows.
+fn Doc.each_row(d: Doc, r: Run, only: str, f: |u64, [u8], u64, u64| -> ()) {
+    let any = any_case(only)
+    for i in r.from..r.to {
+        let c = d.chunks[i]
+        let b: [u8] = d.pieces[c.piece]
+        let line = d.starts[i]
+        let at = c.from
+        loop {
+            if only != "" {
+                let .Some(hit) = find_in(b, at, c.to, only, any) else { break }
+                loop {
+                    let p = std.bytes.find_byte(b, at, hit, '\n')
+                    if p >= hit { break }
+                    at = p + 1
+                    line += 1
+                }
+            }
+            let end = std.bytes.find_byte(b, at, c.to, '\n')
+            if line > 0 && !(end == at && line + 1 == d.lines) { f(line, b, at, end) }
+            if end >= c.to { break }
+            at = end + 1
+            line += 1
+        }
+    }
+}
+
+fn Doc.keys(d: Doc, r: Run, cut: u8, field: u64, only: str) -> Vec<Key> {
+    let out: Vec<Key> = []
+    d.each_row(r, only, { line, b, a, e =>
+        let (x, y) = field_span(b, a, e, cut, field)
+        let (kind, worth) = weigh(b, x, y)
+        out.push(Key { worth, line: line.to_u32(), kind })
+    })
+    out
+}
+
+/// The bytes of a cell.
+pub fn Doc.cell_of(d: Doc, line: u64, cut: u8, field: u64) -> view str {
+    let s = d.line(line)
+    let (x, y) = field_span(s, 0, s.len(), cut, field)
+    s[x..y]
+}
+
+fn rank_of(w: Worth) -> u8 { match w { .Number => 0, .Word => 1, .Empty => 2 } }
+
+/// Empty cells stay at the end, and equal ones in the order of the text, whichever way it goes.
+fn Doc.order_of(d: Doc, cut: u8, s: Sort, x: Key, y: Key) -> Ordering {
+    if (x.kind is .Empty) != (y.kind is .Empty) { return if x.kind is .Empty { .Greater } else { .Less } }
+    let o: Ordering = if x.kind != y.kind { if rank_of(x.kind) < rank_of(y.kind) { .Less } else { .Greater } }
+        else if x.worth != y.worth { if x.worth < y.worth { .Less } else { .Greater } }
+        else if x.kind is .Word {
+            words_order(d.cell_of(x.line.to_u64(), cut, s.field), d.cell_of(y.line.to_u64(), cut, s.field))
+        } else { .Equal }
+    match o {
+        .Equal => if x.line < y.line { .Less } else { .Greater },
+        .Less => if s.down { .Greater } else { .Less },
+        .Greater => if s.down { .Less } else { .Greater },
+    }
+}
+
+/// Two sorted lists as one.
+fn Doc.merged(d: Doc, cut: u8, s: Sort, x: Vec<Key>, y: Vec<Key>) -> Vec<Key> {
+    let out: Vec<Key> = Vec.with_capacity(x.len() + y.len())
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < x.len() && j < y.len() {
+        if d.order_of(cut, s, x[i], y[j]) is .Greater { out.push(y[j]); j += 1 } else { out.push(x[i]); i += 1 }
+    }
+    while i < x.len() { out.push(x[i]); i += 1 }
+    while j < y.len() { out.push(y[j]); j += 1 }
+    out
+}

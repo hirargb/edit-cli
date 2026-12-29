@@ -59,7 +59,7 @@ pub struct Win {
 }
 
 /// Whether a bar for typing stands above the text.
-pub fn Win.asks(w: Win) -> bool { w.app.mode is .Find | .From | .To | .Each | .Line | .Name | .Open }
+pub fn Win.asks(w: Win) -> bool { w.app.mode is .Find | .From | .To | .Each | .Line | .Name | .Open | .Filter }
 
 pub fn Win.sheet(w: Win) -> bool { w.app.mode is .AskQuit | .AskDisk | .AskExists | .Help }
 
@@ -107,7 +107,7 @@ pub fn Win.scroll(mut w: Win, dy: f32) {
         turns += 1
     }
     // The last row may go up to the top, not beyond it.
-    if w.app.top.line + 1 >= w.app.doc.lines {
+    if w.app.top.line + 1 >= w.app.shown() {
         let last = w.app.top
         w.app.scroll(true, 1)
         if w.app.top == last { w.off = 0.0 } else { w.app.top = last }
@@ -127,10 +127,10 @@ fn Win.slide(mut w: Win, dx: f32) {
 /// The view goes to where the rail at the side is held.
 fn Win.rail(mut w: Win, y: f32) {
     let part = y / w.room()
-    let n = w.app.doc.lines.to_f32()
-    let at = edit.min(count_of((if part < 0.0 { 0.0 } else { part }) * n), w.app.doc.lines - 1)
+    let n = w.app.shown()
+    let at = edit.min(count_of((if part < 0.0 { 0.0 } else { part }) * n.to_f32()), n - 1)
     w.app.top = edit.Pos { line: edit.max(at, w.app.head()), col: 0 }
-    if w.app.top.line >= w.app.doc.lines { w.app.top.line = w.app.doc.lines - 1 }
+    if w.app.top.line >= n { w.app.top.line = n - 1 }
     w.off = 0.0
 }
 
@@ -152,7 +152,8 @@ pub fn Win.take(mut w: Win, move said: Said) -> edit.Act {
         .Down { x, y, clicks, shift } => {
             if w.sheet() { return .None }
             if x >= w.w - RAIL { w.hold = .Rail; w.rail(y); return .None }
-            if w.app.mode is .Find { w.app.mode = .Edit; w.fit() } else if w.asks() { return .None }
+            if w.app.mode is .Find | .Filter { w.app.mode = .Edit; w.fit() } else if w.asks() { return .None }
+            if y < w.app.head().to_f32() * w.lh { w.app.sort_under(count_of(x / w.cw)); return .None }
             w.hold = .Text
             w.px = x
             w.py = y
@@ -199,15 +200,16 @@ pub fn Win.take(mut w: Win, move said: Said) -> edit.Act {
     w.fit()
     if w.app.mode is .Edit | .Find | .Each | .Line { w.app.follow() }
     // The keys move the view by whole rows.
-    if w.app.top != was { w.off = 0.0 } else if w.off > 0.0 && w.app.cur.line == w.app.top.line { w.off = 0.0 }
+    let first = w.app.row_at(w.app.cur.line) == w.app.top.line
+    if w.app.top != was || (w.off > 0.0 && first) { w.off = 0.0 }
     act
 }
 
 /// The longest line that is seen, so that nobody scrolls sideways into nothing.
 fn Win.longest(w: Win) -> u64 {
     let most: u64 = 0
-    for i in w.app.top.line..edit.min(w.app.doc.lines, w.app.top.line + w.app.high() + 1) {
-        let s = w.app.doc.line(i)
+    for i in w.app.top.line..edit.min(w.app.shown(), w.app.top.line + w.app.high() + 1) {
+        let s = w.app.doc.line(w.app.line_at(i))
         let n = if s.len() > 100000 { s.len() } else { edit.x_of(s, 0, s.len(), w.app.table) }
         most = edit.max(most, n)
     }
@@ -237,7 +239,8 @@ pub fn Win.caret(w: Win) -> ui.ImeCursor {
         let r = edit.row_of(rows, a.cur.col)
         let n: u64 = 0
         let p = a.top
-        while p.before(edit.Pos { line: a.cur.line, col: r }) && n < a.rows + 2 { p = a.down_from(p, 1); n += 1 }
+        let at = edit.Pos { line: a.row_at(a.cur.line), col: r }
+        while p.before(at) && n < a.rows + 2 { p = a.down_from(p, 1); n += 1 }
         let col = edit.x_of(a.doc.line(a.cur.line), rows[r], a.cur.col, a.table)
         x = (a.gutter() + edit.less(col, a.left)).to_f32() * w.cw
         y = head + (n + a.head()).to_f32() * w.lh - w.off
@@ -259,8 +262,10 @@ pub fn Win.ready(mut w: Win) {
     let _ = w.app.colours.at(w.app.doc, w.app.top.line)
     w.app.know()
     if w.app.table.cut != 0 {
-        let end = edit.min(w.app.doc.lines, w.app.top.line + w.app.high() + 2)
-        for i in w.app.top.line..end { edit.widen(mut w.app.table, w.app.doc.line(i), 40, .None) }
+        let end = edit.min(w.app.shown(), w.app.top.line + w.app.high() + 2)
+        for i in w.app.top.line..end {
+            edit.widen(mut w.app.table, w.app.doc.line(w.app.line_at(i)), 40, .None)
+        }
     }
 }
 

@@ -47,6 +47,7 @@ fn App.look(mut a: App, from: Pos, back: bool) {
 
 /// The text of the bar has changed.
 fn App.typed(mut a: App) {
+    if a.mode is .Filter { a.order.only = a.input.clone(); a.order.stale = true; return }
     if !(a.mode is .Find) { return }
     a.query = a.input.clone()
     a.note = ""

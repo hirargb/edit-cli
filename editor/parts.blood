@@ -110,6 +110,7 @@ pub fn App.marked(a: App, line: u64, n: u64) -> (u64, u64) {
 pub fn App.question(a: App) -> str {
     match a.mode {
         .Find => "Find: ",
+        .Filter => "Show rows with: ",
         .From => "Replace: ",
         .To => "With: ",
         .Each => "Replace ${a.round.all - a.round.left + 1} of ${a.round.all}? Y, N, A for the rest, Esc stops",

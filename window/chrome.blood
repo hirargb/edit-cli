@@ -51,6 +51,7 @@ fn bar_words(mode: edit.Mode) -> (str, str) {
         .To => ("With", "Replace all"),
         .Each => ("", "Replace"),
         .Line => ("Line", "Go"),
+        .Filter => ("Show rows with", "Done"),
         .Name => ("Save as", "Save"),
         _ => ("Open", "Open"),
     }
@@ -152,7 +153,6 @@ fn kind_name(a: edit.App) -> str {
 
 fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
     let a = w.app
-    let n = a.lines_told()
     let col = edit.x_of(a.doc.line(a.cur.line), 0, a.cur.col, edit.Table {}) + 1
     // While the bar is open, the bar shows the note.
     let note = if w.asks() { "" } else { a.note }
@@ -165,13 +165,12 @@ fn Win.foot(w: Win, mut v: ui.View<Said>, c: Skin) {
         let whole = size == ""
         let place = if whole { "Line ${edit.grouped(a.cur.line + 1)}, column ${edit.grouped(col)}" } else { size }
         label(mut v, "place", place, c.quiet, 11.5, false)
-        if whole && w.w > 560.0 {
-            label(mut v, "lines", "${edit.grouped(n)} ${if n == 1 { "line" } else { "lines" }}", c.quiet, 11.5, false)
-        }
+        if whole && w.w > 560.0 { label(mut v, "lines", a.rows_told(), c.quiet, 11.5, false) }
         if w.w > 680.0 { label(mut v, "kind", kind_name(a), c.quiet, 11.5, false) }
         let table = a.table.cut != 0
         if a.kind is .Json { word(mut v, "format", "Lay out", c, 'j') }
         if a.kind is .Csv { word(mut v, "table", if table { "Show as text" } else { "Show as table" }, c, 't') }
+        if table { word(mut v, "filter", if a.order.only == "" { "Filter rows" } else { "Filter on" }, c, 'u') }
         if !table { word(mut v, "wrap", if a.wrap { "Wrap on" } else { "Wrap off" }, c, 'e') }
         word(mut v, "keys", "Keys", c, edit.KEY_F1)
     }

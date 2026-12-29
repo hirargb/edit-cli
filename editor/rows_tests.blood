@@ -1,0 +1,187 @@
+namespace edit
+
+fn table(text: str) -> App {
+    let a = App.new(text.clone(), "a.csv", "a.csv")
+    a.cols = 60
+    a.rows = 10
+    a
+}
+
+fn settle(mut a: App) needs { std.tasks.Tasks } { a.arrange() }
+
+fn column(a: App, field: u64) -> str {
+    let out = ""
+    for r in 1..a.shown() {
+        if r > 1 { out.push(" ") }
+        out.push(a.doc.cell_of(a.line_at(r), ',', field))
+    }
+    out
+}
+
+const PEOPLE: str = "name,amount\nbob,10\nAda,9\n,\nada2,-3.5\nZoe,\nbob,1e\nCy,200\n"
+
+test "a column is sorted up, down and back, and the file keeps its order" {
+    provide { std.tasks.PoolTasks } {
+        let a = table(PEOPLE)
+        a.sort_by(1)
+        settle(mut a)
+        // Numbers by size, then words, then empty cells.
+        assert column(a, 1) == "-3.5 9 10 200 1e  "
+        a.sort_by(1)
+        settle(mut a)
+        // Empty cells stay at the end.
+        assert column(a, 1) == "1e 200 10 9 -3.5  "
+        a.sort_by(1)
+        settle(mut a)
+        assert !a.ordered() && a.shown() == a.doc.lines && a.line_at(3) == 3
+        a.sort_by(0)
+        settle(mut a)
+        // Equal names stay as in the file, and capitals do not count.
+        assert column(a, 0) == "Ada ada2 bob bob Cy Zoe " && column(a, 1) == "9 -3.5 10 1e 200  "
+        assert a.doc.whole() == PEOPLE && !a.doc.dirty()
+    }
+}
+
+test "words that begin alike are compared to their end" {
+    provide { std.tasks.PoolTasks } {
+        let a = table("w\nabcdefgh2\nabcdefgh10\nabcdefgh1\n\"abcdefgh0\"\n")
+        a.sort_by(0)
+        settle(mut a)
+        assert column(a, 0) == "\"abcdefgh0\" abcdefgh1 abcdefgh10 abcdefgh2"
+    }
+}
+
+test "a filter shows the rows that hold a text" {
+    provide { std.tasks.PoolTasks } {
+        let a = table(PEOPLE)
+        let _ = a.key('u', CTRL)
+        assert a.mode is .Filter
+        for c in "bob".chars() { let _ = a.key(c, 0); settle(mut a) }
+        assert a.rows_told() == "2 of 7 rows" && column(a, 1) == "10 1e" && a.cur.line == 1
+        let _ = a.key(KEY_ENTER, 0)
+        assert a.mode is .Edit && a.shown() == 3
+        a.sort_by(1)
+        a.sort_by(1)
+        settle(mut a)
+        assert column(a, 1) == "1e 10"
+        let _ = a.key(KEY_ESCAPE, 0)
+        settle(mut a)
+        assert !a.ordered() && a.rows_told() == "8 lines"
+        let _ = a.key('u', CTRL)
+        let _ = a.key('~', 0)
+        settle(mut a)
+        // Nothing holds this. Only the names of the columns are left, and the cursor stands there.
+        assert a.shown() == 1 && a.cur.line == 0
+        let _ = a.key(KEY_ESCAPE, 0)
+        settle(mut a)
+        assert a.shown() == a.doc.lines
+    }
+}
+
+test "keys go by the rows that are seen and change the right line" {
+    provide { std.tasks.PoolTasks } {
+        let a = table(PEOPLE)
+        a.sort_by(1)
+        settle(mut a)
+        assert a.cur.line == 4
+        let _ = a.key(KEY_DOWN, 0)
+        assert a.cur.line == 2
+        let _ = a.key(KEY_TAB, 0)
+        let _ = a.key('7', 0)
+        settle(mut a)
+        // The row keeps its place while it is changed.
+        assert a.doc.line(2) == "Ada,7" && column(a, 1) == "-3.5 7 10 200 1e  "
+        let _ = a.key(KEY_ENTER, 0)
+        assert a.cur.line == 1
+        let _ = a.key(KEY_UP, 0)
+        let _ = a.key(KEY_UP, 0)
+        assert a.cur.line == 4
+        let _ = a.key(KEY_UP, 0)
+        assert a.cur.line == 0
+    }
+}
+
+test "all, copy and delete take one row while the rows have an order of their own" {
+    provide { std.tasks.PoolTasks } {
+        let a = table(PEOPLE)
+        a.sort_by(1)
+        settle(mut a)
+        let _ = a.key('a', CTRL)
+        let _ = a.key('c', CTRL)
+        assert a.clip == "ada2,-3.5"
+        let _ = a.key(KEY_DOWN, terminal.MOD_SHIFT)
+        assert a.range() is .None
+        let _ = a.key('k', CTRL)
+        settle(mut a)
+        assert a.doc.whole() == PEOPLE.replace("Ada,9\n", "") && column(a, 1) == "-3.5 10 200 1e  "
+        let _ = a.key('z', CTRL)
+        settle(mut a)
+        assert a.doc.whole() == PEOPLE && column(a, 1) == "-3.5 9 10 200 1e  "
+    }
+}
+
+test "a search that ends in a hidden row shows all rows again" {
+    provide { std.tasks.PoolTasks } {
+        let a = table(PEOPLE)
+        a.order.only = "bob"
+        a.order.stale = true
+        settle(mut a)
+        let _ = a.key('f', CTRL)
+        for c in "zoe".chars() { let _ = a.key(c, 0); settle(mut a) }
+        assert a.cur.line == 5 && !a.ordered()
+    }
+}
+
+test "a new row comes after the last one of the file" {
+    provide { std.tasks.PoolTasks } {
+        let a = table("n,m\nb,2\na,1\n")
+        a.sort_by(0)
+        settle(mut a)
+        let _ = a.key(KEY_DOWN, 0)
+        assert a.cur.line == 1
+        let _ = a.key(KEY_ENTER, 0)
+        settle(mut a)
+        assert a.doc.whole() == "n,m\nb,2\na,1\n,\n" && a.cur.line == 3 && a.row_at(3) == 3
+    }
+}
+
+test "many cores give the same order as one" {
+    let t = "id,group,value\n"
+    let x: u64 = 7
+    for i in 0..30000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        t.push("$i,group ${x % 97},${if x % 11 == 0 { "" } else { "${x % 5000}" }}\n")
+    }
+    let d = Doc.new(t)
+    for by in [Sort { field: 2 }, Sort { field: 2, down: true }, Sort { field: 1 }] {
+        let rows = provide { std.tasks.PoolTasks } { d.arranged(',', .Some(by), "") }
+        assert rows.len() == 30000
+        let keys = d.keys(Run { from: 0, to: d.chunks.len() }, ',', by.field, "")
+        keys.sort_unstable_by({ x, y => d.order_of(',', by, x, y) })
+        let same = true
+        for i in 0..rows.len() { if keys[i].line != rows[i] { same = false } }
+        assert same
+    }
+    let some = provide { std.tasks.PoolTasks } { d.arranged(',', .None, "GROUP 13,") }
+    assert some.len() == 0
+    let rows = provide { std.tasks.PoolTasks } { d.arranged(',', .None, "group 13,") }
+    let n: u64 = 0
+    for i in 1..d.lines { if d.line(i).contains(",group 13,") { assert rows[n] == i.to_u32(); n += 1 } }
+    assert n > 200 && n == rows.len()
+}
+
+test "amounts stand at the right of their column, and a click finds their letters" {
+    provide { std.tasks.PoolTasks } {
+        let a = table("name,amount\nAda,12345\nBob,7\n,\n")
+        assert a.table.right.len() == 2 && !a.table.right[0] && a.table.right[1]
+        let s = a.doc.line(2)
+        let x = x_of(s, 0, 4, a.table)
+        assert x == 4 + GAP + 5 && byte_at(s, 0, s.len(), x, a.table) == 4
+        assert x_of(s, 0, 5, a.table) == x + 1
+        // In an empty cell the cursor waits where the next digit will be.
+        assert x_of(",", 0, 1, a.table) == x + 1
+        a.sort_under(a.gutter() + 4 + GAP + 1)
+        settle(mut a)
+        assert a.order.by == .Some(Sort { field: 1 }) && a.sign_at() == .Some((4 + GAP + 6, "\u{2191}"))
+    }
+}

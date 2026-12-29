@@ -31,7 +31,10 @@ fn App.bar(mut a: App, code: u32, mods: u8) -> Act {
         return .None
     }
     match code {
-        KEY_ESCAPE => a.close_bar(),
+        KEY_ESCAPE => {
+            if a.mode is .Filter { a.order.only = ""; a.order.stale = true }
+            a.close_bar()
+        },
         KEY_BACKSPACE => a.bar_put(if all { 0 } else { before(a.input, a.at) }, a.at, ""),
         KEY_DELETE => if all { a.bar_put(0, a.input.len(), "") } else { a.bar_put(a.at, after(a.input, a.at), "") },
         KEY_LEFT => a.at = if all { 0 } else { before(a.input, a.at) },

@@ -1,0 +1,75 @@
+/// Where the lines of a piece of text are. A large file is cut at line ends and each part is read
+/// by a core of its own.
+namespace edit
+
+const CHUNK_LINES: u64 = 1024
+
+/// The start of every 16th line of a piece is kept, so that a line is found without reading what is before it.
+const STEP: u64 = 16
+
+/// For less than this many bytes, threads cost more than they save.
+const WORTH_THREADS: u64 = 1048576
+
+/// A part of a text: it ends at a line end or at the end of the text.
+@derive(Copy, Eq)
+pub struct Stretch { pub from: u64, pub to: u64, pub first: u64 = 0 }
+
+pub struct Lines { pub chunks: Vec<Chunk>, pub marks: Vec<u64> }
+
+/// Splits a piece into chunks of lines, and gives the start of every 16th line.
+pub fn index(s: str, piece: u64) -> (Vec<Chunk>, Vec<u64>) {
+    let Lines { chunks, marks } = index_part(s, piece, Stretch { from: 0, to: s.len() })
+    (chunks, marks)
+}
+
+/// The same for one part, whose first line has the number `first` in the piece.
+fn index_part(b: [u8], piece: u64, part: Stretch) -> Lines {
+    let l = Lines { chunks: [], marks: [] }
+    let line = part.first
+    if line > 0 && line % STEP == 0 { l.marks.push(part.from) }
+    let start = part.from
+    let at = part.from
+    let n: u64 = 0
+    loop {
+        let p = std.bytes.find_byte(b, at, part.to, '\n')
+        n += 1
+        line += 1
+        if p >= part.to { l.chunks.push(Chunk { piece, from: start, to: part.to, n, first: line - n }); break }
+        if n == CHUNK_LINES {
+            l.chunks.push(Chunk { piece, from: start, to: p, n, first: line - n })
+            start = p + 1
+            n = 0
+        }
+        at = p + 1
+        if line % STEP == 0 { l.marks.push(at) }
+    }
+    l
+}
+
+/// Cuts a text at line ends into at most `most` parts.
+pub fn cut(b: [u8], most: u64) -> Vec<Stretch> {
+    let out: Vec<Stretch> = []
+    let from: u64 = 0
+    for i in 1..most + 1 {
+        let to = if i == most { b.len() } else { std.bytes.find_byte(b, max(from, b.len() / most * i), b.len(), '\n') }
+        out.push(Stretch { from, to })
+        if to >= b.len() { break }
+        from = to + 1
+    }
+    out
+}
+
+fn index_wide(s: str) -> (Vec<Chunk>, Vec<u64>) needs { std.tasks.Tasks } {
+    let b: [u8] = s
+    let parts = cut(b, std.tasks.Tasks.width())
+    let ends = std.tasks.par_map(parts.view_of(), |p: Stretch| -> u64 {
+        std.bytes.count_byte(b[p.from..p.to], '\n') + 1
+    })
+    let line: u64 = 0
+    for i in 0..parts.len() { parts[i].first = line; line += ends[i] }
+    let all = std.tasks.par_map(parts.view_of(), |p: Stretch| -> Lines { index_part(b, 0, p) })
+    let chunks: Vec<Chunk> = []
+    let marks: Vec<u64> = []
+    for l in all { chunks.append_copy(l.chunks); marks.append_copy(l.marks) }
+    (chunks, marks)
+}
