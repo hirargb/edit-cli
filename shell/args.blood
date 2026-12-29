@@ -1,7 +1,11 @@
 /// What the command was asked to do.
 namespace edit
 
-struct Asked { file: str = "", line: u64 = 0, wait: bool = false, terminal: bool = false, inside: bool = false }
+struct Asked {
+    file: str = "", line: u64 = 0,
+    wait: bool = false, terminal: bool = false, inside: bool = false,
+    help: bool = false, version: bool = false,
+}
 
 fn number(s: str) -> Option<u64> {
     if s.len() == 0 || s.len() > 9 { return .None }
@@ -14,17 +18,23 @@ fn number(s: str) -> Option<u64> {
     .Some(n)
 }
 
-/// The place after the name is taken as a line only when no file has that whole name.
-fn ask(args: Vec<str>, there: |str| -> bool) -> Option<Asked> {
+/// The place after the name is taken as a line only when no file has that whole name. After `--`
+/// every word is a name, also one that starts with a dash.
+fn ask(args: Vec<str>, there: |str| -> bool) -> Asked fails { Refused } {
     let a = Asked {}
+    let names = false
     for s in args {
+        if names { a.name(s)?; continue }
         match s {
+            "--" => names = true,
+            "-h" | "--help" => a.help = true,
+            "-v" | "--version" => a.version = true,
             "-w" | "--wait" => a.wait = true,
             "-t" | "--terminal" => a.terminal = true,
             "--inside" => a.inside = true,
             _ => if s.starts_with("+") && number(s[1..s.len()]) is .Some(n) { a.line = n }
-                else if a.file != "" { return .None }
-                else { a.file = s.clone() },
+                else if s.starts_with("-") && s.len() > 1 { fail Refused { why: "there is no option $s" } }
+                else { a.name(s)? },
         }
     }
     if a.file != "" && !there(a.file) {
@@ -33,5 +43,10 @@ fn ask(args: Vec<str>, there: |str| -> bool) -> Option<Asked> {
             a.file = a.file[0..p].clone()
         }
     }
-    .Some(a)
+    a
+}
+
+fn Asked.name(mut a: Asked, s: str) fails { Refused } {
+    if a.file != "" { fail Refused { why: "it opens one file at a time" } }
+    a.file = s.clone()
 }

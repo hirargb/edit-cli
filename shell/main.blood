@@ -1,20 +1,26 @@
 /// `edit`: a small, fast text editor. The command opens a window, or stays in the terminal with -t.
 namespace edit
 
-const HELP: str = "edit [-t] [-w] [+LINE] [FILE]
+const HELP: str = "A small, fast text editor for macOS.
 
-Opens a text file in a window: code, JSON, text, Markdown, CSV and TSV,
-and the words of DOC, DOCX, RTF and ODT files. A new name makes a new file.
+Usage: edit [options] [+LINE] [FILE]
 
-  edit notes.md        open a file
-  edit +120 main.rs    open it at line 120
-  edit main.rs:120     the same
-  edit                 start a new text
+  edit notes.md        open a file, or start a new one with that name
+  edit main.rs:120     open it at line 120
+  edit +120 main.rs    the same
+  edit                 start an empty text
 
-  -w, --wait           the command ends when the window closes, for git and others
-  -t, --terminal       open in the terminal instead of a window
+Options:
+  -t, --terminal       edit in the terminal instead of a window
+  -w, --wait           return when the window closes, for git and other tools
+  -v, --version        print the version
+  -h, --help           print this help
+  --                   take the next word as a file name, even if it starts with -
 
-F1 in the editor shows the keys.
+It opens code, JSON, CSV, TSV, Markdown and plain text, and the text of DOC, DOCX,
+RTF and ODT files. Press F1 in the editor to see the keys.
+
+https://github.com/hirargb/edit-cli
 "
 
 const VERSION: str = "edit 0.4.0\n"
@@ -37,12 +43,12 @@ fn run(args: Vec<str>) -> u8 needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Signals,
     terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
-    if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") { return tell(HELP) }
-    if args.len() == 1 && args[0] == "--version" { return tell(VERSION) }
-    let .Some(asked) = ask(args, { p => seen_of(p).there }) else {
-        wrong("one file at a time. `edit --help` shows how.")
+    let asked = try { ask(args, { p => seen_of(p).there })? } catch { Refused { why } => {
+        wrong("$why. See `edit --help`.")
         return 2
-    }
+    } }
+    if asked.help { return tell(HELP) }
+    if asked.version { return tell(VERSION) }
     if !asked.terminal { return launch(asked) }
     let seen = Seen {}
     let a = try { opened(asked, mut seen)? } catch { Refused { why } => {
@@ -64,6 +70,7 @@ fn launch(asked: Asked) -> u8 needs {
             wrong("${asked.file} did not open: $why.")
             return 1
         } }
+        args.push("--")
         args.push(asked.file.clone())
     }
     let there = if asked.wait { hand_over(args) } else { apart(args) }

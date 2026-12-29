@@ -8,11 +8,12 @@ Open an issue with `edit --version`, your macOS version, whether it was the wind
 
 ## Build and test
 
-Build as in the [README](README.md#install). These need no other package:
+Build as in the [README](README.md#quickstart). These need no other package:
 
 ```sh
 tools/check.sh                               # compile, lint, line and file length, code tests
 tools/test.sh                                # all of that, then the terminal and the window tests
+python3 -I tests/release.py                  # the release command, with a stand-in for GitHub
 tools/bench.sh                               # the work in a key, a scroll, a search and a frame
 python3 -I tests/compare.py out/edit         # the table in docs/BENCHMARKS.md, about three minutes
 python3 -I tests/soak.py out/edit            # 1,000 cycles in live windows: memory and processor time
@@ -35,7 +36,7 @@ The window tests open real windows behind all others and use a clipboard of thei
 | `window/` | the second program: the window, its events, its picture, its table, its preview of Markdown, its bars and sheets |
 | `shell/` | the program around it: arguments, disk, clipboard, the loop of the terminal, and the start of the window |
 | `tests/` | drives the real program; `hands.m` plays true events into a window |
-| `tools/` | build, check, test, bench |
+| `tools/` | build, check, test, bench, and the release: pack, tag, Homebrew |
 
 A test file stands beside what it tests. `window/bench.blood` and `window/bench_page.blood` are what `tools/bench.sh` measures.
 
@@ -50,6 +51,9 @@ A test file stands beside what it tests. `window/bench.blood` and `window/bench_
 ## Release
 
 1. Set the version in `package.blood`, `window/package.blood` and `shell/main.blood`, and merge that.
-2. Push a tag with the same version, such as `v0.3.0`, on `main`.
+2. Run `tools/release.sh --rehearse`. GitHub tests and packs `main`, and publishes nothing.
+3. Run `tools/release.sh`. It looks whether `main` is ready, asks you to type the version, and pushes the tag.
 
-GitHub then runs all tests, and puts the program that passed them into a release with its SHA-256.
+GitHub then runs all tests again, and puts the programs that passed them into a release with their SHA-256. `tools/pack.sh` makes the same pack on your Mac.
+
+4. When the release is there, run `tools/brew.sh`. It writes `Formula/edit-cli.rb` for the new version. Merge that, and Homebrew installs it.

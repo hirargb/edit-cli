@@ -15,8 +15,13 @@
 11. "write a readme by looking at other top repo's read me", then the repo of `context-dot-dev/blood-browser` as an example. From it: one claim under the picture, a line of links, a table of benchmarks with its small print, "Good to know" for the limits.
 12. "add ruleset, protect the branch for force push to main": the ruleset "Protect main" refuses a force push and a deletion, for everyone.
 13. "add ci/cd using another [...] session's help" (`insanely-fast-ci`). Its test runner is for Workers and does not fit. Its advice is in the decisions below.
-15. "improve the numbers more, need native csv preview and markdown preview support" with https://github.com/gabrielpetersson/fast-grid as the example, "and we also need 1million lines of text benchmark or whatever" (30 Dec 2026, branch `views`).
 14. "do benchmark testing with other editors", "similar capability editors not full fleged ones, that will be unfair": `tests/compare.py`, with vim, pico and mg, because they come with macOS. Nothing was installed for it.
+15. "improve the numbers more, need native csv preview and markdown preview support" with https://github.com/gabrielpetersson/fast-grid as the example, "and we also need 1million lines of text benchmark or whatever" (30 Dec 2026, branch `views`).
+16. "1&2 yes" (30 Dec 2026): install 0.4.0, and the MIT license. The license names the GitHub account, `hirargb`.
+17. "and create a release flow as well", then "brew package deploy and github releases as well" (30 Dec 2026).
+18. "our readme language is very sloppy check theirs" (`blood-browser`): the README is written anew in plain, short, usual English, with a picture of the table and one of the preview.
+19. "Written in Blood tag add as well": a badge in the README.
+20. "did we add --help etc or -h and other items": `-h` was there; `-v`, `--` and a refusal of unknown options are new.
 
 ## Decisions
 
@@ -42,6 +47,9 @@
 - **The preview is only to read, and it lays out only the blocks that are seen** and those near them, until the width or the text changes. Code and tables of more than 60 lines come in parts. The search and the keys that change a text go back to the text first or say so.
 - **The preview loads no pictures and opens no links.** A picture on the web would tell a stranger that somebody reads the file. Open for the user to decide.
 - **A release is made by a tag** (`release.yml`): the tag must be on `main` and name the version in the code; `ci.yml` builds and tests; the job that may write gets that same file, checks its SHA-256 and runs no code of the project. No cache, no machine of our own, since the repo takes pull requests from anyone. The program is not signed by an Apple developer, so a browser download meets a warning of macOS.
+- **Each check packs the program and installs it with Homebrew on GitHub's Mac,** so a fault in the pack shows before a release. `tools/release.sh` looks whether `main` is ready and asks a person to type the version; `--rehearse` runs all of it and publishes nothing.
+- **Homebrew takes the formula from this repo** (`Formula/`), not from a repo `homebrew-tap`. Another repo would need a key with the right to write there. The formula is written after the release, because it holds the checksum of the pack.
+- **An unknown option is refused.** Before, `edit --nope` opened a window for a new file with that name.
 - **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, changes go through a pull request once its checks pass.
 
 ## Where it is
@@ -74,7 +82,7 @@
 
 - New: two programs in the place of one, large files and searches on all cores, tables that sort and filter, the preview of Markdown, and the tests with a million lines.
 - Tests: 82 of the code, 48 of the terminal, 33 of the window. Fourteen faults put into a copy are all caught, one of them only after a test was added for it.
-- Built and tested, not installed: `~/.local/bin/edit` is still 0.2.0. An install now needs both files.
+- Installed on 30 Dec 2026 as `~/.local/bin/edit` and `~/.local/bin/edit-window`. An install needs both files.
 - The numbers are in `docs/BENCHMARKS.md`. Against 0.3.0: a start takes about half, the memory of a small file went from 8 to 3 MB, and a search through 900,000 lines from 383 to 67 ms.
 
 ## State before that, 29 Dec 2026, version 0.3.0
@@ -110,5 +118,4 @@ The window in front of the user as in normal use (trackpad, own keyboard), the r
 ## Open questions to the user
 
 1. `edit` as the default editor for `git` and other tools (`EDITOR="edit -w"`)?
-2. A license: there is none yet. MIT is what Blood uses.
-3. Pictures and links in the preview: load and open them, or keep it closed as now?
+2. Pictures and links in the preview: load and open them, or keep it closed as now?

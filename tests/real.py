@@ -37,6 +37,14 @@ ok('a new file is typed and saved',lambda: os.path.exists('new.txt') and read('n
 ok('a new file gets the usual rights',lambda: stat.S_IMODE(os.stat('new.txt').st_mode)==0o644,lambda: oct(os.stat('new.txt').st_mode))
 t.send(C('q')); ok('it leaves with 0',t.end()==0)
 
+# All with -t: a fault here then ends in this terminal and opens no window.
+def told(*a): r=subprocess.run([E,'-t',*a],stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=10); return r.returncode,r.stdout,r.stderr
+for a in ('-h','--help'): ok(f'{a} prints the help',told(a)[0]==0 and '\nUsage: edit' in told(a)[1],told(a))
+for a in ('-v','--version'): ok(f'{a} prints the version',told(a)[0]==0 and told(a)[1].startswith('edit ') and told(a)[1].count('\n')==1,told(a))
+ok('a wrong option is refused',told('--hlep')==(2,'','edit: there is no option --hlep. See `edit --help`.\n'),told('--hlep'))
+ok('two files are refused',told('a','b')[0]==2,told('a','b'))
+t=go('--','-x'); t.send('dash').send(C('s'),0.2).send(C('q')); t.end(); ok('after -- a name may start with a dash',lambda: read('-x')==b'dash'); os.path.exists('-x') and os.remove('-x')
+
 write('run.sh','#!/bin/sh\r\necho 1\r\n'); os.chmod('run.sh',0o755); os.symlink('run.sh','link.sh')
 t=go('link.sh'); t.send('x').send(C('s'),0.2).send(C('q')); t.end()
 ok('a save keeps CRLF, rights and the link',lambda: read('run.sh')==b'x#!/bin/sh\r\necho 1\r\n' and stat.S_IMODE(os.stat('run.sh').st_mode)==0o755 and os.path.islink('link.sh'),lambda: read('run.sh'))
