@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Check
+    # The window, the clipboard and the document reader are those of macOS.
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      BLOOD_TOOLCHAIN_AUTO: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # The version is the pin in package.blood. The checksum is the one in the release's SHA256SUMS.txt.
+      - name: Compiler
+        env:
+          VERSION: 0.0.25
+          SHA256: d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+        run: |
+          grep -q "toolchain: \"$VERSION\"" package.blood
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output blood.tar.gz \
+            "https://github.com/anomalyco/blood/releases/download/v$VERSION/blood-$VERSION-macos-arm64.tar.gz"
+          echo "$SHA256  blood.tar.gz" | shasum -a 256 --check
+          mkdir toolchain && tar -xzf blood.tar.gz -C toolchain
+          blood=$(find "$PWD/toolchain" -type f -name blood | head -1)
+          mkdir -p "$HOME/.blood/bin" && ln -s "$blood" "$HOME/.blood/bin/blood"
+          "$HOME/.blood/bin/blood" --version
+
+      - name: Standard and code tests
+        run: tools/check.sh
+
+      - name: Build
+        run: tools/build.sh
+
+      - name: Terminal tests
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/real.py out/edit
+
+      - name: Window tests
+        if: ${{ !cancelled() }}
+        run: python3 -I tests/window.py out/edit

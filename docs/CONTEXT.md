@@ -14,6 +14,7 @@ Written 29 Dec 2026, when the project moved here from `~/sustain/edit`. It was b
 7. "test scroll and redraws across 1000+ cycles and see memory and cpu usage" (`tests/soak.py`)
 8. "now let's add more features to it, did we add test cases etc" (branch `features`; the user named no feature, so the five below were our choice)
 9. "need to improve the code quality to this level https://github.com/pingdotgg/t3code" (same branch)
+10. "yes" (30 Dec 2026) to a private GitHub repo with automatic checks, under "username is hirargb": `hirargb/lightweight-edit`.
 
 ## Decisions
 
@@ -24,11 +25,12 @@ Written 29 Dec 2026, when the project moved here from `~/sustain/edit`. It was b
 - **Saves** write a new file and put it in the place of the old one. If the terminal closes, unsaved text stays in a file beside the original.
 - **No native dialogs:** the questions, the find bar and the keys sheet are our own.
 - **The command only glances at a file** (its first 64 KB) before it starts the window, so a file is read once. A fault that the window finds later is told in the window, over an empty text without a path.
-- **What we took from `t3code`** (its rules and checks, no code): small files with one job, tests beside the code, a lint where every finding counts, one check command, flaky tests are mended and not run again, documents hold reasons and not lists of what the code shows. Left out: a CI workflow, because there is no GitHub repo, and a commit hook.
+- **What we took from `t3code`** (its rules and checks, no code): small files with one job, tests beside the code, a lint where every finding counts, one check command, flaky tests are mended and not run again, documents hold reasons and not lists of what the code shows. Left out: a commit hook.
 - **Pairs only in code and JSON.** Text, Markdown and tables take each sign as typed. An end is passed over only when the editor put it there and the cursor has not left it (`owed`). A single quote brings no end, because in Rust and in words it stands alone.
 - **Replace asks when Tab or "One at a time" is chosen;** Return still replaces all. The round starts at the cursor, goes round the end and meets each match once, also when the new text holds the old word.
 - **Brackets are counted by their own kind and by the colours,** so those in quotes and remarks do not count.
 - **One lint exception:** `large_copy_struct`, for `Ink` (72 bytes, the limit is 64). It is the state of the colours at a line and is copied on purpose.
+- **The checks on GitHub** run on macOS, because the window and the clipboard need it. A minute there counts as ten of the free ones for a private repo, so they run for a pull request and for `main` only.
 - **The user's rules:** no emoji, no em or en dashes in text, contrast 4.5:1 at least, no package without asking, tests pass before anything is called done, no push without asking.
 
 ## On this Mac
@@ -54,7 +56,7 @@ Written 29 Dec 2026, when the project moved here from `~/sustain/edit`. It was b
 
 ## State on 29 Dec 2026, version 0.3.0
 
-- Branches: `first-editor`, `window`, `faster` and `features` (the current one). No remote and no `main`.
+- Branches: `first-editor`, `window`, `faster` and `features` (the current one). On GitHub: `main` and the branch of the open work. `main` takes changes by pull request, once the checks pass.
 - Built and tested, not installed: `~/.local/bin/edit` is still 0.2.0 of the branch `faster`.
 - Tests: 55 of the code, 43 of the terminal, 31 of the window. Nine faults put into copies of the code were all caught.
 - A frame and a key cost what they did before the features (`tools/bench.sh`). The dearest new step is a bracket without a partner: 500 lines are read, about 0.7 ms, once for a place of the cursor.
@@ -84,5 +86,4 @@ The window in front of the user as in normal use (trackpad, own keyboard), the r
 
 ## Open questions to the user
 
-1. A private GitHub repo for it?
-2. `edit` as the default editor for `git` and other tools (`EDITOR="edit -w"`)?
+1. `edit` as the default editor for `git` and other tools (`EDITOR="edit -w"`)?
