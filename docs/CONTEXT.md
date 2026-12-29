@@ -11,7 +11,7 @@
 7. "test scroll and redraws across 1000+ cycles and see memory and cpu usage" (`tests/soak.py`)
 8. "now let's add more features to it, did we add test cases etc" (branch `features`; the user named no feature, so the five below were our choice)
 9. "need to improve the code quality to this level https://github.com/pingdotgg/t3code" (same branch)
-10. "yes" (30 Dec 2026) to a GitHub repo with automatic checks, then "username is hirargb" and "make it public": `hirargb/lightweight-edit`.
+10. "yes" (30 Dec 2026) to a GitHub repo with automatic checks, then "username is hirargb" "make it public" and "rename it edit-cli": `hirargb/edit-cli`. The command is still `edit`.
 
 ## Decisions
 
