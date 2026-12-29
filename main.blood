@@ -59,9 +59,23 @@ fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std
     if args.len() == 1 && (args[0] == "-h" || args[0] == "--help") { return tell(HELP) }
     if args.len() == 1 && args[0] == "--version" { return tell(VERSION) }
     let .Some(asked) = ask(args, { p => seen_of(p).there }) else { std.sys.Stdio.eprintln("edit: one file at a time. `edit --help` shows how."); return 2 }
+    if !asked.terminal && !asked.wait && !asked.inside {
+        // The window is a program of its own, so the terminal is free at once and may close.
+        if asked.file != "" { try { glance(asked.file)? } catch { Refused { why } => { std.sys.Stdio.eprintln("edit: ${asked.file} did not open: $why."); return 1 } } }
+        let more: Vec<str> = if asked.line > 0 { ["+${asked.line}"] } else { [] }
+        if asked.file != "" { more.push(asked.file.clone()) }
+        if !apart(more) { std.sys.Stdio.eprintln("edit: the window did not open."); return 1 }
+        return 0
+    }
     let seen = Seen {}
     let a = if asked.file == "" { App.new("", "", "") } else {
-        let o = try { open_file(asked.file)? } catch { Refused { why } => { std.sys.Stdio.eprintln("edit: ${asked.file} did not open: $why."); return 1 } }
+        let o = try { open_file(asked.file)? } catch { Refused { why } => {
+            if !asked.inside { std.sys.Stdio.eprintln("edit: ${asked.file} did not open: $why."); return 1 }
+            // No terminal hears this one, so the window itself says it, with the short name to leave room for the reason.
+            let none = App.new("", "", "")
+            none.say("${name_of(asked.file)} did not open: $why.", true)
+            return window(move none, seen)
+        } }
         let Opened { text, path, name, ask_name, note, seen: at } = move o
         seen = at
         let one = App.new(move text, path, name)
@@ -70,14 +84,7 @@ fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std
         one
     }
     if asked.line > 0 { a.cur.line = min(asked.line, a.doc.lines) - 1 }
-    if !asked.terminal {
-        if asked.wait || asked.inside { return window(move a, seen) }
-        // The window is a program of its own, so the terminal is free at once and may close.
-        let more: Vec<str> = if asked.line > 0 { ["+${asked.line}"] } else { [] }
-        if asked.file != "" { more.push(asked.file.clone()) }
-        if !apart(more) { std.sys.Stdio.eprintln("edit: the window did not open."); return 1 }
-        return 0
-    }
+    if !asked.terminal { return window(move a, seen) }
     let h = terminal.Host.open()
     if !h.is_tty() { let _ = terminal.Host.close(move h); std.sys.Stdio.eprintln("edit: it needs a terminal."); return 1 }
     // Without this a closed window ends the program before it can keep the unsaved text.

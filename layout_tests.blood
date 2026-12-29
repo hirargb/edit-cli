@@ -35,6 +35,22 @@ test "every byte of a table row has its place" {
 }
 
 /// The quick way through plain letters must give what counting gives.
+test "plain text wraps the same with and without the quick way" (seed: u64) {
+    let r = seed * 131 + 7
+    let quick: Vec<u64> = []
+    let slow: Vec<u64> = []
+    for wide in 1..30 {
+        let s = ""
+        for _ in 0..r % 120 { r = (r * 1103515245 + 12345) % 2147483648; s.push(if (r / 9) % 5 == 0 { " " } else { "a" }) }
+        r = (r * 1103515245 + 12345) % 2147483648
+        rows_of(s, wide, mut quick)
+        slow.clear()
+        slow.push(0)
+        walk_rows(s, wide, mut slow)
+        assert quick == slow
+    }
+}
+
 test "the quick way agrees with counting" (seed: u64) {
     let parts: Vec<str> = ["a", "bc ", "\t", "é", "日", "e\u{0301}", "x"]
     let s = ""

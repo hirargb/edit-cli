@@ -111,7 +111,23 @@ pub fn seen(s: str, from: u64, to: u64, left: u64, right: u64, t: Table, mut out
 pub fn rows_of(s: str, wide: u64, mut out: Vec<u64>) {
     out.clear()
     out.push(0)
-    if s.len() <= wide && !s.contains("\t") && s.is_ascii() { return }
+    if s.is_ascii() && !s.contains("\t") {
+        // Each byte is one column here, so only the last blank of each row has to be found.
+        let b: [u8] = s
+        let from: u64 = 0
+        while s.len() - from > wide {
+            let p = from + wide
+            while p > from && b[p - 1] != ' ' { p -= 1 }
+            from = if p > from { p } else { from + max(wide, 1) }
+            out.push(from)
+        }
+        return
+    }
+    walk_rows(s, wide, mut out)
+}
+
+/// The same for any text, a character at a time. The first row is in `out` already.
+fn walk_rows(s: str, wide: u64, mut out: Vec<u64>) {
     let start: u64 = 0
     let gap: u64 = 0
     let w = Walk { at: 0 }

@@ -68,6 +68,13 @@ test "a thousand edits agree with a plain text" (seed: u64) {
         let n: u64 = 0
         for c in d.chunks { n += c.n }
         assert n == d.lines
+        if step % 40 == 0 {
+            // Every line is found where a plain split has it.
+            let i: u64 = 0
+            let all = d.whole()
+            for x in all.split("\n") { assert d.line(i) == x; i += 1 }
+            assert i == d.lines
+        }
     }
     let last = d.whole()
     while d.undo_one() is .Some(_) {}
@@ -78,13 +85,34 @@ test "a thousand edits agree with a plain text" (seed: u64) {
 
 test "search goes both ways, and small letters find capitals" {
     let d = Doc.new("Alpha beta\nalpha\nBETA alpha")
-    assert d.find(at(0, 0), "alpha") is .Some(a) && a == at(0, 0)
-    assert d.find(at(0, 1), "alpha") is .Some(b) && b == at(1, 0)
-    assert d.find(at(1, 1), "alpha") is .Some(c) && c == at(2, 5)
-    assert d.find(at(2, 6), "alpha") is .None
-    assert d.find(at(0, 0), "BETA") is .Some(e) && e == at(2, 0)
-    assert d.find_back(at(2, 5), "alpha") is .Some(f) && f == at(1, 0)
-    assert d.find_back(at(0, 0), "alpha") is .None
-    assert d.count("alpha", at(1, 0), 100) == (3, 1)
-    assert d.count("a", at(0, 0), 4) == (4, 0)
+    assert d.find(at(0, 0), "alpha", []) is .Some(a) && a == at(0, 0)
+    assert d.find(at(0, 1), "alpha", []) is .Some(b) && b == at(1, 0)
+    assert d.find(at(1, 1), "alpha", []) is .Some(c) && c == at(2, 5)
+    assert d.find(at(2, 6), "alpha", []) is .None
+    assert d.find(at(0, 0), "BETA", []) is .Some(e) && e == at(2, 0)
+    assert d.find_back(at(2, 5), "alpha", []) is .Some(f) && f == at(1, 0)
+    assert d.find_back(at(0, 0), "alpha", []) is .None
+    let h = d.hits("alpha", 100)
+    assert h.len() == 3 && d.rank(h, at(1, 0)) == 1 && d.rank(h, at(0, 0)) == 0 && d.rank(h, at(2, 10)) == 3
+    assert d.hits("a", 4).len() == 4 && d.hits("nothing", 4).len() == 0
+}
+
+test "a search that knows the matches gives the same as one that does not" (seed: u64) {
+    let r = seed * 7919 + 13
+    let text = ""
+    for i in 0..9000 {
+        r = (r * 1103515245 + 12345) % 2147483648
+        text.push(if (r / 7) % 900 == 0 { "xaaaaa aa\n" } else { "line $i\n" })
+    }
+    let d = Doc.new(move text)
+    for i in 0..6 { let p = at(i * 1300, 0); let _ = d.replace(p, p, "aaa\n", p, false) }
+    let hits = d.hits("aa", 100000)
+    assert hits.len() > 6
+    for _ in 0..200 {
+        r = (r * 1103515245 + 12345) % 2147483648
+        let line = if r % 2 == 0 { (r / 7) % d.lines } else { let h = hits[(r / 7) % hits.len()]; min(d.starts[h.chunk] + (r / 11) % d.chunks[h.chunk].n, d.lines - 1) }
+        let p = at(line, min((r / 13) % 7, d.len_of(line)))
+        assert d.find(p, "aa", hits) == d.find(p, "aa", [])
+        assert d.find_back(p, "aa", hits) == d.find_back(p, "aa", [])
+    }
 }

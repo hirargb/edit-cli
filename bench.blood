@@ -1,0 +1,100 @@
+/// How much work the editor does for a key, a scroll and a frame, without a screen:
+/// `tools/bench.sh`. Each one works in the middle of a long file, where a slow way shows.
+namespace edit
+
+fn code_lines(n: u64) -> str {
+    let t = ""
+    for i in 0..n { t.push("fn work_$i(a: u64, b: str) -> u64 { let x = a * $i; say(\"line $i\", b); x } // note $i\n") }
+    t
+}
+
+fn plain_lines(n: u64) -> str {
+    let t = ""
+    for i in 0..n { t.push("line $i of a text that goes on for a while, so that a narrow window has to wrap it into more than one row of words and letters\n") }
+    t
+}
+
+fn window_on(move text: str, name: str, line: u64) -> Win {
+    let a = App.new(move text, name, name)
+    a.window = true
+    a.cur = Pos { line, col: 0 }
+    let w = Win { app: move a }
+    w.fit()
+    w.app.follow()
+    w.ready()
+    w
+}
+
+/// One whole frame as the library makes it: our draw and its layout.
+fn frame(w: Win, mut s: ui.Scene<Said>, mut sh: ui.Window) {
+    s.invalidate()
+    let _ = s.step_outline_with(w, mut sh, ui.OutlineText {}, { w, mut v => w.draw(mut v) })
+}
+
+fn frames(mut b: std.perf.Bencher, w: Win) -> u64 {
+    let s = ui.Scene.new<Said>(920.0, 680.0)
+    s.reserve_paint_text(4096)
+    let sh = ui.Window.headless(ui.tokens.Theme.Dark)
+    let n: u64 = 0
+    while b.step() { frame(w, mut s, mut sh); n += 1 }
+    n
+}
+
+pub fn bench_frame_code(mut b: std.perf.Bencher) -> u64 { frames(mut b, window_on(code_lines(20000), "a.rs", 3500)) }
+pub fn bench_frame_text(mut b: std.perf.Bencher) -> u64 { frames(mut b, window_on(plain_lines(20000), "a.txt", 3500)) }
+
+fn keys(mut b: std.perf.Bencher, mut w: Win) -> u64 {
+    let n: u64 = 0
+    while b.step() {
+        let _ = w.take(.Text { text: "a" })
+        w.ready()
+        let _ = w.take(.Key { code: KEY_BACKSPACE, mods: 0 })
+        w.ready()
+        n += w.app.cur.col
+    }
+    n
+}
+
+/// A letter and its removal, up to the draw.
+pub fn bench_key_code(mut b: std.perf.Bencher) -> u64 { let w = window_on(code_lines(20000), "a.rs", 3500); keys(mut b, mut w) }
+pub fn bench_key_text(mut b: std.perf.Bencher) -> u64 { let w = window_on(plain_lines(20000), "a.txt", 3500); keys(mut b, mut w) }
+
+/// A letter in a line of 60,000 bytes that wraps.
+pub fn bench_key_long_line(mut b: std.perf.Bencher) -> u64 { let w = window_on("a word and ".repeat(5500), "a.txt", 0); keys(mut b, mut w) }
+
+/// A turn of the wheel down and up again.
+pub fn bench_scroll_code(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on(code_lines(20000), "a.rs", 3500)
+    let n: u64 = 0
+    while b.step() {
+        let _ = w.take(.Wheel { dx: 0.0, dy: 60.0 })
+        w.ready()
+        let _ = w.take(.Wheel { dx: 0.0, dy: -60.0 })
+        w.ready()
+        n += w.app.top.line
+    }
+    n
+}
+
+/// Next match and previous match of a word that stands once in the file, and of one that is not there.
+pub fn bench_find_next(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on(code_lines(20000), "a.rs", 0)
+    w.app.query = "work_9000"
+    let n: u64 = 0
+    while b.step() { w.app.look_on(); n += w.app.cur.line }
+    n
+}
+pub fn bench_find_nothing(mut b: std.perf.Bencher) -> u64 {
+    let w = window_on(code_lines(20000), "a.rs", 0)
+    w.app.query = "qqqq"
+    let n: u64 = 0
+    while b.step() { w.app.look_on(); n += w.app.cur.line }
+    n
+}
+
+pub fn bench_open(mut b: std.perf.Bencher) -> u64 {
+    let t = code_lines(20000)
+    let n: u64 = 0
+    while b.step() { n += Doc.new(t.clone()).lines }
+    n
+}

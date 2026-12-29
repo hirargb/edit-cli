@@ -23,21 +23,49 @@ fn reason(e: std.sys.IoError) -> str {
     }
 }
 
-/// Reads a file. A path that is not there yet gives an empty text.
-pub fn open_file(given: str) -> Opened needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+/// The full path of a plain file and what the disk says of it, or nothing when it is not there yet.
+fn found(given: str) -> (str, Option<std.sys.Stat>) needs { std.sys.Fs } fails { Refused } {
     let path = try { std.sys.Fs.resolve(given)? } catch { e => fail Refused { why: reason(e) } }
     let st: Option<std.sys.Stat> = try { .Some(std.sys.Fs.lstat(path)?) } catch { e => if e.kind is .NotFound { .None } else { fail Refused { why: reason(e) } } }
     if st is .None && std.bytes.rfind_byte(path, '/') is .Some(p) && p > 0 && !seen_of(path[0..p]).there { fail Refused { why: "there is no such folder" } }
+    if st is .Some(s) {
+        if s.kind is .Dir { fail Refused { why: "it is a folder" } }
+        if !(s.kind is .File) { fail Refused { why: "it is not a plain file" } }
+    }
+    (path, st)
+}
+
+fn must_be_text(b: [u8]) fails { Refused } {
+    if b.len() >= 2 && ((b[0] == 0xFF && b[1] == 0xFE) || (b[0] == 0xFE && b[1] == 0xFF)) { fail Refused { why: "it is a UTF-16 text, and edit reads UTF-8 only" } }
+    if std.bytes.find_byte(b, 0, b.len(), 0) < b.len() { fail Refused { why: "it is not a text file" } }
+}
+
+/// Refuses what `open_file` would refuse, by the start of the file only. The command looks so
+/// before it starts the window, which then reads the file once.
+pub fn glance(given: str) needs { std.sys.Fs } fails { Refused } {
+    let (path, st) = found(given)?
+    if st is .None { return }
+    let (kind, _) = kind_of(name_of(path))
+    if kind is .Document { return }
+    let raw = std.bytes.Bytes.with_capacity(65536)
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer { let _ = try std.sys.Fs.close(move fd) }
+        let _ = std.sys.Fs.read_at(fd, 0, 65536, mut raw)?
+    } catch { e => fail Refused { why: reason(e) } }
+    must_be_text(raw.view_of())?
+}
+
+/// Reads a file. A path that is not there yet gives an empty text.
+pub fn open_file(given: str) -> Opened needs { std.sys.Fs, std.sys.Process } fails { Refused } {
+    let (path, st) = found(given)?
     let .Some(s) = st else { return Opened { text: "", path: path.clone(), name: path.clone(), note: "A new file" } }
-    if s.kind is .Dir { fail Refused { why: "it is a folder" } }
-    if !(s.kind is .File) { fail Refused { why: "it is not a plain file" } }
     let (kind, _) = kind_of(name_of(path))
     if kind is .Document { return document(path)? }
     let raw = std.bytes.Bytes.with_capacity(s.len + 1)
     try { std.sys.Fs.read_into(path, mut raw)? } catch { e => fail Refused { why: reason(e) } }
     let seen = Seen { there: true, len: s.len, ns: s.modified.ns, inode: s.inode }
-    if raw.len() >= 2 && ((raw.byte(0) == 0xFF && raw.byte(1) == 0xFE) || (raw.byte(0) == 0xFE && raw.byte(1) == 0xFF)) { fail Refused { why: "it is a UTF-16 text, and edit reads UTF-8 only" } }
-    if std.bytes.find_byte(raw.view_of(), 0, raw.len(), 0) < raw.len() { fail Refused { why: "it is not a text file" } }
+    must_be_text(raw.view_of())?
     // The bytes become the text where they lie, so a large file is in memory once.
     let good: Option<str> = try { .Some(std.text.Builder.finish(move std.text.Builder.from_bytes(move raw)?)) } catch { _ => .None }
     let text = match move good { .Some(t) => t, .None => {

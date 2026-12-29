@@ -156,3 +156,18 @@ test "the keys have the numbers of the terminal library" {
     assert KEY_ESCAPE == terminal.KEY_ESCAPE
     assert KEY_F1 == terminal.KEY_F1
 }
+
+test "the count of a search follows the text" {
+    let a = App.new("one two one\none\n", "", "")
+    a.query = "one"
+    a.look_on()
+    assert a.note == "Match 1 of 3"
+    a.look_on()
+    assert a.note == "Match 2 of 3"
+    a.put(Pos { line: 1, col: 0 }, Pos { line: 1, col: 3 }, "", .Other)
+    a.look_on()
+    assert a.note == "Match 1 of 2, round the end"
+    a.query = "none such"
+    a.look_on()
+    assert a.note == "No match" && a.bad
+}

@@ -9,15 +9,19 @@ pub enum Kind { Text, Code, Json, Markdown, Csv, Document }
 @derive(Copy, Eq)
 pub struct Ink { pub lex: syntax.Lexer, pub fence: u8 = 0 }
 
-const EVERY: u64 = 128
+const EVERY: u64 = 32
+/// How far above a line a guess starts.
+const BACK: u64 = 128
 /// Lines longer than this have no colours, so that a file in one line stays quick.
 const LONGEST: u64 = 20000
 
-/// The colours of a file, with the state kept at every 128th line.
-pub struct Colours { pub kind: Kind, pub lang: str, pub marks: Vec<Ink> = [] }
+/// The colours of a file, with the state kept at every 32nd line, and at the
+/// first line that was drawn last. `sure` is false when that one was a guess.
+pub struct Colours { pub kind: Kind, pub lang: str, pub marks: Vec<Ink> = [], pub here: Ink, pub here_line: u64 = 0, pub sure: bool = true }
 
 pub fn Colours.new(kind: Kind, lang: str) -> Colours {
-    Colours { kind, lang: lang.clone(), marks: [Ink { lex: syntax.start(lang) }] }
+    let k = Ink { lex: syntax.start(lang) }
+    Colours { kind, lang: lang.clone(), marks: [k], here: k }
 }
 
 /// The kind of a file by its name, and the name that `syntax` has for its language.
@@ -134,30 +138,31 @@ fn close(s: str, from: u64, c: u8) -> Option<u64> {
 
 pub fn word_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128 }
 
-/// The state at the start of a line. Far from the part that is known it starts afresh a little
-/// above the line, and `fill` corrects that when nobody types.
+/// The state at the start of a line, kept for the draw that follows. Far from the part that is
+/// known it starts afresh a little above the line, and `fill` corrects that when nobody types.
 pub fn Colours.at(mut c: Colours, d: Doc, line: u64) -> Ink {
     if c.kind is .Text | .Csv | .Document { return c.marks[0] }
-    let known = (c.marks.len() - 1) * EVERY
-    if line > known + 4000 {
-        let k = c.marks[0]
-        c.go(d, mut k, line - EVERY, line)
-        return k
-    }
-    while (c.marks.len() - 1) * EVERY + EVERY <= line { c.more(d) }
-    let m = line / EVERY
-    let k = c.marks[m]
-    c.go(d, mut k, m * EVERY, line)
+    if !c.far(line) { while c.marks.len() * EVERY <= line { c.more(d) } }
+    let k = c.near(d, line)
+    c.sure = !c.far(line)
+    c.here = k
+    c.here_line = line
     k
 }
 
+/// Whether a line is so far below the part that is known that nobody waits for all between them.
+fn Colours.far(c: Colours, line: u64) -> bool { line > (c.marks.len() - 1) * EVERY + 4000 }
+
 /// The same for a draw, which changes nothing. `at` has read as far as this line before.
 pub fn Colours.near(c: Colours, d: Doc, line: u64) -> Ink {
-    let m = min(line / EVERY, c.marks.len() - 1)
     if c.kind is .Text | .Csv | .Document { return c.marks[0] }
-    let far = line > m * EVERY + 4000
+    let far = c.far(line)
+    let m = min(line / EVERY, c.marks.len() - 1)
+    let from = if far { line - BACK } else { m * EVERY }
     let k = c.marks[if far { 0 } else { m }]
-    c.go(d, mut k, if far { line - EVERY } else { m * EVERY }, line)
+    // What the last draw knew is nearer, but a guess is no ground for a line that can be known.
+    if c.here_line >= from && c.here_line <= line && (c.sure || far) { k = c.here; from = c.here_line }
+    c.go(d, mut k, from, line)
     k
 }
 
@@ -176,7 +181,7 @@ fn Colours.more(mut c: Colours, d: Doc) {
 /// Reads on towards `line`, a part at a time. Whether there is more to read.
 pub fn Colours.fill(mut c: Colours, d: Doc, line: u64) -> bool {
     if c.kind is .Text | .Csv | .Document { return false }
-    for _ in 0..16 {
+    for _ in 0..64 {
         if c.marks.len() * EVERY > line { return false }
         c.more(d)
     }
@@ -184,4 +189,7 @@ pub fn Colours.fill(mut c: Colours, d: Doc, line: u64) -> bool {
 }
 
 /// Forgets what follows a line that has changed.
-pub fn Colours.cut(mut c: Colours, line: u64) { c.marks.truncate(line / EVERY + 1) }
+pub fn Colours.cut(mut c: Colours, line: u64) {
+    c.marks.truncate(line / EVERY + 1)
+    if c.here_line > line { c.here = c.marks[0]; c.here_line = 0; c.sure = true }
+}

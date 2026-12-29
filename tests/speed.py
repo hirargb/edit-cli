@@ -3,6 +3,8 @@
 Time to the first text on the screen, time from a key to its letter, memory."""
 import os,sys,pty,time,select,struct,fcntl,termios,signal,tempfile,shutil,json,subprocess,statistics as st
 E=[a.split() for a in sys.argv[1:]]
+for c in E:  # the measure works in a folder of its own
+    if os.path.exists(c[0]): c[0]=os.path.abspath(c[0])
 D=tempfile.mkdtemp(prefix='edit-speed-'); os.chdir(D)
 def run(cmd,mark,keys=(),limit=20):
     r,w=os.pipe(); pid,fd=pty.fork()

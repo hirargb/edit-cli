@@ -17,6 +17,8 @@ Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
 
     tools/build.sh                               builds out/edit
     tools/test.sh                                all tests on out/edit: code, terminal, window
+    tools/bench.sh                               the work in a key, a scroll, a search and a frame
+    python3 -I tests/start_speed.py out/edit     a start with a 200 MB file, as `edit FILE` does it
     python3 -I tests/window_speed.py out/edit    the window: start, key to frame, memory
     python3 -I tests/speed.py 'out/edit -t'      the same for the terminal version
     cp out/edit ~/.local/bin/edit.new && mv ~/.local/bin/edit.new ~/.local/bin/edit    installs it
@@ -36,6 +38,7 @@ Cmd W or Cmd Q closes the window, and Ctrl Q leaves the terminal version.
 | `tests/hands.m` | plays true events into the window, behind all others and without taking the keyboard |
 | `file.blood` | open, save, documents, clipboard |
 | `main.blood` | arguments and the main loop |
+| `bench.blood` | what `tools/bench.sh` measures |
 
 ## Limits
 

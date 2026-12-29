@@ -195,6 +195,22 @@ def errors_stay_in_the_terminal(t):
     r = t.go("", t.dir)
     assert r.returncode != 0 and "edit:" in r.stderr and "window" not in r.stdout, (r.returncode, r.stderr)
 
+@test
+def the_command_refuses_before_a_window_opens(t):
+    b = t.file("b.bin"); open(b, "wb").write(b"ab\0cd")
+    for what, why in ((t.dir, "folder"), (b, "not a text file"), (os.path.join(t.dir, "no", "x.txt"), "no such folder")):
+        r = t.go("", what, wait=False, inside="key 0 c w")
+        assert r.returncode == 1 and why in r.stderr, (what, r.returncode, r.stderr)
+
+@test
+def a_fault_far_down_is_told_in_the_window(t):
+    b = t.file("b.txt"); was = b"words\n" * 40000 + b"\0"; open(b, "wb").write(was); out = t.file("out.txt")
+    # The window is there with an empty text of its own, and the file is not touched.
+    t.go("", b, wait=False, inside=f"{t.shot('refused')}\ntype X\nkey 0 c s\nkey 0 c a\ntype {out}\nkey 0 - enter\nwait 300\nkey 0 c w")
+    until = time.time() + 15
+    while time.time() < until and not os.path.exists(out): time.sleep(0.05)
+    time.sleep(0.1); same(t.read("out.txt"), "X"); assert open(b, "rb").read() == was
+
 def one(f):
     t = Run(f.__name__); t.note = ""
     try: f(t); return (f.__name__, None, t.note)

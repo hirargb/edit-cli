@@ -39,3 +39,36 @@ test "the state is the same however a line is reached" {
     assert far.lex.state() is .BlockComment { .. } && near.lex.state() is .BlockComment { .. }
     assert c.at(d, 1000).lex.state() is .Normal
 }
+
+test "what is kept from the last draw never changes a colour" (seed: u64) {
+    let text = ""
+    for i in 0..9000 { text.push(if i % 97 == 50 { "/* open\n" } else if i % 97 == 70 { "close */ let x = 1\n" } else { "let a = 1 // $i\n" }) }
+    let d = Doc.new(move text)
+    let c = Colours.new(.Code, "rs")
+    let r = seed * 7919 + 13
+    let line: u64 = 0
+    for _ in 0..300 {
+        r = (r * 1103515245 + 12345) % 2147483648
+        // Most steps stay near the last line, as a person does, so that what is kept is used.
+        line = if r % 4 == 0 { (r / 7) % 3900 } else { less(line + (r / 7) % 60, 30) }
+        if (r / 11) % 3 == 0 {
+            let at = less(line, (r / 13) % 40)
+            let _ = d.replace(Pos { line: at, col: 0 }, Pos { line: at, col: d.len_of(at) }, if (r / 17) % 2 == 0 { "/* a" } else { "b */" }, Pos {}, false)
+            c.cut(at)
+        }
+        let got = c.at(d, line)
+        assert c.near(d, line) == got
+        let fresh = Colours.new(.Code, "rs")
+        assert got == fresh.at(d, line)
+    }
+}
+
+test "a guess far down gives way once the text above is read" {
+    let text = "/* open\n"
+    for i in 0..9000 { text.push("let a = $i\n") }
+    let d = Doc.new(move text)
+    let c = Colours.new(.Code, "rs")
+    assert c.at(d, 8000).lex.state() is .Normal
+    while c.fill(d, 8000) {}
+    assert c.at(d, 8000).lex.state() is .BlockComment { .. }
+}

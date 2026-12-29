@@ -52,7 +52,14 @@ pub struct App {
     pub click: Pos = Pos {}
     pub click_ns: u64 = 0
     pub home: Pos = Pos {}
+    /// All matches of `hits_of` at revision `hits_rev`, so that the next one is not counted again.
+    pub hits: Vec<Hit> = []
+    pub hits_of: str = ""
+    pub hits_rev: u64 = 0
 }
+
+/// More matches than this are not counted.
+const MOST: u64 = 10000
 
 pub fn App.new(move text: str, path: str, name: str) -> App {
     let (kind, lang) = kind_of(name_of(name))
@@ -527,19 +534,27 @@ pub fn place_of(s: str, at: u64) -> Pos {
 
 fn App.look(mut a: App, from: Pos, back: bool) {
     if a.query == "" { return }
-    let hit = if back { a.doc.find_back(from, a.query) } else { a.doc.find(from, a.query) }
+    if a.hits_of != a.query || a.hits_rev != a.doc.rev {
+        a.hits = a.doc.hits(a.query, MOST)
+        a.hits_of = a.query.clone()
+        a.hits_rev = a.doc.rev
+    }
+    let n = a.hits.len()
+    // A list that was cut off says nothing of what follows it.
+    let none: Vec<Hit> = []
+    let known = if n < MOST { a.hits } else { none }
+    let hit: Option<Pos> = if n == 0 { .None } else if back { a.doc.find_back(from, a.query, known) } else { a.doc.find(from, a.query, known) }
     let round = false
-    if hit is .None {
+    if hit is .None && n > 0 {
         round = true
-        hit = if back { a.doc.find_back(Pos { line: a.doc.lines - 1, col: a.doc.len_of(a.doc.lines - 1) + 1 }, a.query) } else { a.doc.find(Pos {}, a.query) }
+        hit = if back { a.doc.find_back(Pos { line: a.doc.lines - 1, col: a.doc.len_of(a.doc.lines - 1) + 1 }, a.query, known) } else { a.doc.find(Pos {}, a.query, known) }
     }
     if hit is .Some(p) {
         a.go(p, false)
         a.mark = .Some(p)
         a.cur = Pos { line: p.line, col: p.col + a.query.len() }
-        let (n, at) = a.doc.count(a.query, p, 10000)
-        if n >= 10000 { a.say("10,000 matches or more", false) }
-        else { a.say("Match ${at + 1} of $n${if round { ", round the end" } else { "" }}", false) }
+        if n >= MOST { a.say("10,000 matches or more", false) }
+        else { a.say("Match ${a.doc.rank(a.hits, p) + 1} of $n${if round { ", round the end" } else { "" }}", false) }
     } else { a.mark = .None; if a.mode is .Find { a.cur = a.home }; a.say("No match", true) }
 }
 
@@ -707,7 +722,7 @@ fn App.drop_lines(mut a: App) {
 
 fn App.turn(mut a: App, back: bool) {
     let to = if back { a.doc.undo_one() } else { a.doc.redo_one() }
-    if to is .Some(p) { a.colours.cut(0); a.go(p, false) } else { a.say(if back { "Nothing to take back" } else { "Nothing to do again" }, false) }
+    if to is .Some(p) { a.colours.cut(a.doc.low); a.go(p, false) } else { a.say(if back { "Nothing to take back" } else { "Nothing to do again" }, false) }
 }
 
 /// Copies the selection, or the whole line when nothing is selected.
