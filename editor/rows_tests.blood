@@ -42,12 +42,28 @@ test "a column is sorted up, down and back, and the file keeps its order" {
     }
 }
 
+test "the key to sort goes on with the column of the cursor" {
+    provide { std.tasks.PoolTasks } {
+        let a = table(PEOPLE)
+        let _ = a.key(KEY_TAB, 0)
+        for want in ["-3.5 9 10 200 1e  ", "1e 200 10 9 -3.5  ", "10 9  -3.5  1e 200"] {
+            let _ = a.key('s', terminal.MOD_ALT)
+            settle(mut a)
+            assert column(a, 1).starts_with(want)
+        }
+    }
+}
+
 test "words that begin alike are compared to their end" {
     provide { std.tasks.PoolTasks } {
-        let a = table("w\nabcdefgh2\nabcdefgh10\nabcdefgh1\n\"abcdefgh0\"\n")
-        a.sort_by(0)
-        settle(mut a)
-        assert column(a, 0) == "\"abcdefgh0\" abcdefgh1 abcdefgh10 abcdefgh2"
+        // Alike in their first 8, 16 and 17 letters, which are kept or read from the text.
+        for same in ["", "abcdefgh", "abcdefghijklmnop", "abcdefghijklmnopq"] {
+            let a = table("w\n${same}2\n${same}10\n${same}1x\n\"${same}0y\"\n$same.\n")
+            a.sort_by(0)
+            settle(mut a)
+            let rest = if same == "" { "2 10 . \"0y\" 1x" } else { "$same. \"${same}0y\" ${same}10 ${same}1x ${same}2" }
+            assert column(a, 0) == rest
+        }
     }
 }
 
@@ -157,7 +173,7 @@ test "many cores give the same order as one" {
         let rows = provide { std.tasks.PoolTasks } { d.arranged(',', .Some(by), "") }
         assert rows.len() == 30000
         let keys = d.keys(Run { from: 0, to: d.chunks.len() }, ',', by.field, "")
-        keys.sort_unstable_by({ x, y => d.order_of(',', by, x, y) })
+        keys.sort_unstable_by({ x, y => d.order_of(by, x, y) })
         let same = true
         for i in 0..rows.len() { if keys[i].line != rows[i] { same = false } }
         assert same

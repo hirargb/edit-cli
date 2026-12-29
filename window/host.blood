@@ -76,6 +76,7 @@ fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
                 if s.act(act) { cmds.quit() }
                 s.app.arrange()
                 s.ready()
+                s.settle()
             } },
         )
         if !more { break }

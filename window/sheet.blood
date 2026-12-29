@@ -22,7 +22,7 @@ pub const MAC_KEYS: [(str, str); 24] = [
     ("Shift Tab", "Less indent, or the previous cell"),
     ("Cmd E", "Wrap long lines or let them run on"),
     ("Cmd J", "Lay out JSON and check it"),
-    ("Cmd T", "CSV as a table or as text"),
+    ("Cmd T", "Preview of Markdown, or CSV as a table"),
     ("Cmd I", "Sort a table by the column of the cursor"),
     ("Cmd U", "Show only the rows that hold a text"),
     ("Cmd +, -, 0", "Larger, smaller, usual letters"),

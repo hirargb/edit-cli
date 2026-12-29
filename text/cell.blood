@@ -61,31 +61,35 @@ fn number_in(b: [u8], from: u64, to: u64) -> Option<f64> {
     .Some(if minus { -x } else { x })
 }
 
-/// What a cell is sorted by first: its kind, and a number that grows with its worth. For a word
-/// that number is its first eight letters, without notice of case.
-pub fn weigh(b: [u8], from: u64, to: u64) -> (Worth, u64) {
+/// What a cell is sorted by. `worth` grows with a number, or holds the first eight letters of a
+/// word without notice of case, and `more` the next eight. The rest of a longer word is at `at`.
+@derive(Copy)
+pub struct Weight { pub worth: u64 = 0, pub more: u64 = 0, pub at: u64 = 0, pub len: u64 = 0, pub kind: Worth }
+
+fn eight(b: [u8], from: u64, to: u64) -> u64 {
+    let k: u64 = 0
+    for i in from..from + 8 { k = (k << 8) | (if i < to { lower(b[i]) } else { 0 }).to_u64() }
+    k
+}
+
+pub fn weigh(b: [u8], from: u64, to: u64) -> Weight {
     let (x, y) = bare(b, from, to)
-    if x >= y { return (.Empty, 0) }
+    if x >= y { return Weight { kind: .Empty } }
     if number_in(b, x, y) is .Some(n) {
         let bits = (n + 0.0).to_bits()
         let top: u64 = 1 << 63
-        return (.Number, if bits & top != 0 { ~bits } else { bits | top })
+        return Weight { worth: if bits & top != 0 { ~bits } else { bits | top }, kind: .Number }
     }
-    let k: u64 = 0
-    for i in 0..8 { k = (k << 8) | (if x + i < y { lower(b[x + i]) } else { 0 }).to_u64() }
-    (.Word, k)
+    Weight { worth: eight(b, x, y), more: eight(b, x + 8, y), at: x, len: y - x, kind: .Word }
 }
 
-/// Compares two words whole, without notice of case.
-pub fn words_order(p: [u8], q: [u8]) -> Ordering {
-    let (a, ae) = bare(p, 0, p.len())
-    let (b, be) = bare(q, 0, q.len())
-    while a < ae && b < be {
-        let x = lower(p[a])
-        let y = lower(q[b])
+/// Compares two words from their letter 16 on, without notice of case.
+pub fn rest_order(p: [u8], q: [u8]) -> Ordering {
+    let n = min(p.len(), q.len())
+    for i in 16..max(n, 16) {
+        let x = lower(p[i])
+        let y = lower(q[i])
         if x != y { return if x < y { .Less } else { .Greater } }
-        a += 1
-        b += 1
     }
-    if ae - a == be - b { .Equal } else if a == ae { .Less } else { .Greater }
+    if p.len() == q.len() { .Equal } else if p.len() < q.len() { .Less } else { .Greater }
 }

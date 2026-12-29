@@ -161,6 +161,51 @@ def sorts_and_filters_a_table(t):
     want = list(rows); want[by[0]] = "X" + want[by[0]]; want[first] = "Y" + want[first]
     same("\n".join(got), "\n".join(want))
 
+PAGE = """# A page to read
+
+Some **strong** words, *slanted* ones, `code`, ~~gone~~ and a [link](https://a.b), which goes on so long that
+the row has to end somewhere and the next one starts below it.
+
+## Lists
+
+- one
+- two
+  - inside
+- [x] done
+- [ ] open
+
+3. three
+4. four
+
+> A quote that holds
+> two lines.
+
+```python
+def f(x):
+    return "text"  # note
+```
+
+| name | amount | side |
+|------|-------:|:----:|
+| a | 1 | b |
+| longer name | 1,000 | c |
+
+---
+
+![A picture](x.png)
+
+""" + "\n\n".join(f"Paragraph {i} of the page." for i in range(1, 60)) + "\n"
+
+@test
+def previews_markdown(t):
+    f = t.file("a.md", PAGE)
+    # Typing changes nothing in the preview. After a move to the end the text goes to the same place.
+    t.go("key 0 c t\nwait 80\n" + t.shot("page") + "\ntype no\nwait 40\n" + t.shot("told") + "\nkey 0 c down\nwait 60\n" + t.shot("end")
+         + "\nkey 0 c t\nwait 40\ntype X\n" + OUT, f)
+    got = t.read("a.md"); at = got.index("X")
+    same(got.replace("X", "", 1), PAGE)
+    assert got[at + 1:].startswith("Paragraph ") and 30 < int(got[at + 11:].split()[0]) < 59, got[at:at + 40]
+
 @test
 def saves_under_a_name(t):
     t.go("type hello\nkey 0 c s\n" + t.shot("name") + "\nkey 0 c a\ntype " + os.path.join(t.dir, "new.txt") + "\nkey 0 - enter\nwait 100\ntitle\nkey 0 c w\nwait 300")

@@ -14,6 +14,7 @@ fn fill(mut v: ui.View<Said>, x: f32, y: f32, wide: f32, high: f32, color: ui.Co
 
 /// The text, or what stands in its place.
 fn Win.text(w: Win, mut v: ui.View<Said>, c: Skin) {
+    if w.page.on { w.leaf(mut v, c); return }
     let b = edit.Brush { alone: true }
     if w.app.table.cut != 0 { w.grid(mut v, mut b, c) } else { w.lines(mut v, mut b, c) }
     let a = w.app

@@ -1,0 +1,216 @@
+/// The blocks of a Markdown text: headings, paragraphs, items, code, tables and rules, each with
+/// the lines that it stands in. It goes through the lines once and keeps no text.
+namespace edit
+
+@derive(Copy, Eq)
+pub enum BlockKind {
+    Heading { level: u64 }
+    Text
+    /// Lines of code. `head` is the line that names the language, and a long block comes in parts.
+    Code { head: Option<u64>, first: bool, last: bool }
+    Rule
+    /// Rows of a table. Its names stand in line `head`, and a long one comes in parts.
+    Table { head: u64 }
+}
+
+/// What stands before the first line of an item of a list.
+@derive(Copy, Eq)
+pub enum Sign { None, Dot, Number { n: u64 }, Open, Done }
+
+@derive(Copy, Eq)
+pub struct Block {
+    pub kind: BlockKind
+    /// Lines `from` to `to`, and the byte of the first one where its text starts. For code it is the
+    /// column where its lines start.
+    pub from: u64
+    pub to: u64
+    pub at: u64 = 0
+    /// How many quotes and how many lists it lies in.
+    pub quotes: u8 = 0
+    pub lists: u8 = 0
+    pub sign: Sign = Sign.None
+}
+
+/// Code or a table of more lines than this comes in parts, so that a long one is not laid out at once.
+const PART_LINES: u64 = 60
+
+/// The state between two lines.
+struct Scan {
+    out: Vec<Block> = []
+    /// For each open list, the column where the text of its item starts.
+    lists: Vec<u64> = []
+    quotes: u8 = 0
+    /// Whether the last block is a paragraph that the next line goes on with.
+    open: bool = false
+    fence: u8 = 0
+    /// The length of the fence, the line that opened it, and its column.
+    run: u64 = 0
+    head: u64 = 0
+    column: u64 = 0
+    sign: Sign = Sign.None
+    /// Inside a remark of HTML that has not ended.
+    hidden: bool = false
+}
+
+pub fn blocks_of(d: Doc) -> Vec<Block> {
+    let k = Scan {}
+    let i: u64 = 0
+    if d.lines > 2 && d.line(0) == "---" { i = k.matter(d) }
+    while i < d.lines { i = k.line(d, i) }
+    if k.fence != 0 { k.code_ends(d.lines) }
+    k.out
+}
+
+/// The lines between two `---` at the start of a file are its data, not its text.
+fn Scan.matter(mut k: Scan, d: Doc) -> u64 {
+    for i in 1..min(d.lines, 200) {
+        if d.line(i) == "---" { k.code(.None, 1, i); return i + 1 }
+    }
+    0
+}
+
+fn Scan.push(mut k: Scan, kind: BlockKind, from: u64, to: u64, at: u64) {
+    k.out.push(Block { kind, from, to, at, quotes: k.quotes, lists: k.lists.len().to_u8(), sign: k.sign })
+    k.sign = .None
+    k.open = false
+}
+
+fn Scan.code(mut k: Scan, head: Option<u64>, from: u64, to: u64) {
+    let i = from
+    loop {
+        let end = min(to, i + PART_LINES)
+        k.push(.Code { head, first: i == from, last: end >= to }, i, end, k.column)
+        if end >= to { return }
+        i = end
+    }
+}
+
+/// The rows of a table without its names, which are laid out with the first part.
+fn Scan.table(mut k: Scan, head: u64, to: u64, at: u64) {
+    let i = head + 2
+    loop {
+        let end = min(to, i + PART_LINES)
+        k.push(.Table { head }, if i == head + 2 { head } else { i }, end, at)
+        if end >= to { return }
+        i = end
+    }
+}
+
+fn Scan.code_ends(mut k: Scan, line: u64) {
+    k.code(.Some(k.head), k.head + 1, max(line, k.head + 1))
+    k.fence = 0
+}
+
+/// Reads the block or the part of one that starts at line `i`, and gives the line after it.
+fn Scan.line(mut k: Scan, d: Doc, i: u64) -> u64 {
+    let s = d.line(i)
+    if k.hidden { k.hidden = !s.contains("-->"); return i + 1 }
+    let (quotes, at) = quotes_of(s)
+    if k.fence != 0 {
+        if quotes < k.quotes { k.code_ends(i) } else {
+            let (x, _) = blanks(s, at, 0)
+            let n = run_of(s, x, k.fence)
+            if n >= k.run && blanks(s, x + n, 0).0 >= s.len() { k.code_ends(i) }
+            return i + 1
+        }
+    }
+    let (x, indent) = blanks(s, at, 0)
+    if x >= s.len() { k.open = false; return i + 1 }
+    if s[x..s.len()].starts_with("<!--") {
+        k.hidden = !s[x..s.len()].contains("-->")
+        k.open = false
+        // Words after the remark on its last line are rare, and are left out with it.
+        return i + 1
+    }
+    let inside = k.lists.len() == 0 || indent >= k.lists[k.lists.len() - 1]
+    let starts = starts_block(s, x) || (!inside && rule_at(s, x))
+    // A paragraph goes on in a line that starts nothing of its own, even without its quote or its indent.
+    if k.open && !starts && quotes <= k.quotes {
+        if inside && k.under(s, x) { return i + 1 }
+        if !(k.lists.len() == 0 && table_at(d, i, x)) { k.out[k.out.len() - 1].to = i + 1; return i + 1 }
+    }
+    if quotes != k.quotes { k.lists.clear(); k.quotes = quotes; k.open = false }
+    while k.lists.len() > 0 && indent < k.lists[k.lists.len() - 1] {
+        k.lists.truncate(k.lists.len() - 1)
+        k.open = false
+    }
+    if meaning_at(s, x) { return i + 1 }
+    k.block(d, i, x, indent)
+}
+
+/// A line of `=` or `-` under a paragraph makes a heading of it.
+fn Scan.under(mut k: Scan, s: str, x: u64) -> bool {
+    let b = s.byte(x)
+    if b != '=' && b != '-' { return false }
+    if blanks(s, x + run_of(s, x, b), 0).0 < s.len() { return false }
+    let n = k.out.len() - 1
+    if !(k.out[n].kind is .Text) { return false }
+    k.out[n].kind = .Heading { level: if b == '=' { 1 } else { 2 } }
+    k.open = false
+    true
+}
+
+/// The block at column `indent`, byte `x` of line `i`. The signs of lists before it are taken off first.
+fn Scan.block(mut k: Scan, d: Doc, i: u64, x: u64, indent: u64) -> u64 {
+    let s = d.line(i)
+    let base = if k.lists.len() > 0 { k.lists[k.lists.len() - 1] } else { 0 }
+    if indent >= base + 4 && !k.open { return k.indented(d, i, base + 4) }
+    let b = s.byte(x)
+    if rule_at(s, x) { k.push(.Rule, i, i + 1, x); return i + 1 }
+    if b == '#' {
+        let n = run_of(s, x, '#')
+        if n <= 6 && (x + n >= s.len() || blank(s.byte(x + n))) {
+            k.push(.Heading { level: n }, i, i + 1, blanks(s, x + n, 0).0)
+            return i + 1
+        }
+    }
+    if fence_at(s, x) {
+        k.fence = b
+        k.run = run_of(s, x, b)
+        k.head = i
+        k.column = indent
+        k.open = false
+        return i + 1
+    }
+    if item_at(s, x) is .Some(item) {
+        let (sign, end) = item
+        let (y, col) = blanks(s, end, indent + end - x)
+        // An item that starts with code, or with nothing, has its text one column after the sign.
+        let wide = if y >= s.len() || col > indent + end - x + 4 { indent + end - x + 1 } else { col }
+        k.lists.push(wide)
+        k.open = false
+        k.sign = sign
+        if y >= s.len() { k.push(.Text, i, i + 1, y); return i + 1 }
+        if k.sign is .Dot && task_at(s, y) is .Some(done) {
+            k.sign = if done { .Done } else { .Open }
+            k.push(.Text, i, i + 1, blanks(s, y + 3, 0).0)
+            k.open = true
+            return i + 1
+        }
+        return k.block(d, i, y, wide)
+    }
+    if table_at(d, i, x) {
+        let to = i + 2
+        while to < d.lines && d.line(to).contains("|") { to += 1 }
+        k.table(i, to, x)
+        return to
+    }
+    k.push(.Text, i, i + 1, x)
+    k.open = true
+    i + 1
+}
+
+/// Code that is set in by four blanks. Blank lines between its lines belong to it.
+fn Scan.indented(mut k: Scan, d: Doc, i: u64, column: u64) -> u64 {
+    let to = i + 1
+    let j = i + 1
+    while j < d.lines {
+        let s = d.line(j)
+        let (x, indent) = blanks(s, 0, 0)
+        if x < s.len() { if indent < column { break }; to = j + 1 }
+        j += 1
+    }
+    k.column = column
+    k.code(.None, i, to)
+    to
+}

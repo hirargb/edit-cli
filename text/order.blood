@@ -24,7 +24,7 @@ pub const HIDDEN: u32 = 0xFFFF_FFFF
 
 /// A row and what it is sorted by.
 @derive(Copy)
-struct Key { worth: u64, line: u32, kind: Worth }
+struct Key { w: Weight, line: u32, piece: u32 }
 
 /// Some chunks of a text that lie one after the other.
 @derive(Copy)
@@ -48,14 +48,14 @@ pub fn Doc.arranged(d: Doc, cut: u8, by: Option<Sort>, only: str) -> Vec<u32> ne
     }
     let parts = std.tasks.par_map(runs.view_of(), |r: Run| -> Vec<Key> {
         let mine = d.keys(r, cut, s.field, only)
-        mine.sort_unstable_by({ x, y => d.order_of(cut, s, x, y) })
+        mine.sort_unstable_by({ x, y => d.order_of(s, x, y) })
         mine
     })
     while parts.len() > 1 {
         let pairs: Vec<u64> = []
         for i in 0..(parts.len() + 1) / 2 { pairs.push(i * 2) }
         parts = std.tasks.par_map(pairs.view_of(), |i: u64| -> Vec<Key> {
-            if i + 1 < parts.len() { d.merged(cut, s, parts[i], parts[i + 1]) } else { parts[i].clone() }
+            if i + 1 < parts.len() { d.merged(s, parts[i], parts[i + 1]) } else { parts[i].clone() }
         })
     }
     for p in parts { for k in p { out.push(k.line) } }
@@ -107,8 +107,7 @@ fn Doc.keys(d: Doc, r: Run, cut: u8, field: u64, only: str) -> Vec<Key> {
     let out: Vec<Key> = []
     d.each_row(r, only, { line, b, a, e =>
         let (x, y) = field_span(b, a, e, cut, field)
-        let (kind, worth) = weigh(b, x, y)
-        out.push(Key { worth, line: line.to_u32(), kind })
+        out.push(Key { w: weigh(b, x, y), line: line.to_u32(), piece: d.chunks[d.chunk_of(line)].piece.to_u32() })
     })
     out
 }
@@ -122,28 +121,36 @@ pub fn Doc.cell_of(d: Doc, line: u64, cut: u8, field: u64) -> view str {
 
 fn rank_of(w: Worth) -> u8 { match w { .Number => 0, .Word => 1, .Empty => 2 } }
 
+fn by_size(x: u64, y: u64) -> Ordering { if x < y { .Less } else if x > y { .Greater } else { .Equal } }
+
 /// Empty cells stay at the end, and equal ones in the order of the text, whichever way it goes.
-fn Doc.order_of(d: Doc, cut: u8, s: Sort, x: Key, y: Key) -> Ordering {
-    if (x.kind is .Empty) != (y.kind is .Empty) { return if x.kind is .Empty { .Greater } else { .Less } }
-    let o: Ordering = if x.kind != y.kind { if rank_of(x.kind) < rank_of(y.kind) { .Less } else { .Greater } }
-        else if x.worth != y.worth { if x.worth < y.worth { .Less } else { .Greater } }
-        else if x.kind is .Word {
-            words_order(d.cell_of(x.line.to_u64(), cut, s.field), d.cell_of(y.line.to_u64(), cut, s.field))
-        } else { .Equal }
+fn Doc.order_of(d: Doc, s: Sort, x: Key, y: Key) -> Ordering {
+    let a = x.w
+    let b = y.w
+    if (a.kind is .Empty) != (b.kind is .Empty) { return if a.kind is .Empty { .Greater } else { .Less } }
+    let o: Ordering = if a.kind != b.kind { by_size(rank_of(a.kind).to_u64(), rank_of(b.kind).to_u64()) }
+        else if a.worth != b.worth { by_size(a.worth, b.worth) }
+        else if a.more != b.more { by_size(a.more, b.more) }
+        else if a.len <= 16 && b.len <= 16 { by_size(a.len, b.len) }
+        else {
+            let p: [u8] = d.pieces[x.piece.to_u64()]
+            let q: [u8] = d.pieces[y.piece.to_u64()]
+            rest_order(p[a.at..a.at + a.len], q[b.at..b.at + b.len])
+        }
     match o {
-        .Equal => if x.line < y.line { .Less } else { .Greater },
+        .Equal => by_size(x.line.to_u64(), y.line.to_u64()),
         .Less => if s.down { .Greater } else { .Less },
         .Greater => if s.down { .Less } else { .Greater },
     }
 }
 
 /// Two sorted lists as one.
-fn Doc.merged(d: Doc, cut: u8, s: Sort, x: Vec<Key>, y: Vec<Key>) -> Vec<Key> {
+fn Doc.merged(d: Doc, s: Sort, x: Vec<Key>, y: Vec<Key>) -> Vec<Key> {
     let out: Vec<Key> = Vec.with_capacity(x.len() + y.len())
     let i: u64 = 0
     let j: u64 = 0
     while i < x.len() && j < y.len() {
-        if d.order_of(cut, s, x[i], y[j]) is .Greater { out.push(y[j]); j += 1 } else { out.push(x[i]); i += 1 }
+        if d.order_of(s, x[i], y[j]) is .Greater { out.push(y[j]); j += 1 } else { out.push(x[i]); i += 1 }
     }
     while i < x.len() { out.push(x[i]); i += 1 }
     while j < y.len() { out.push(y[j]); j += 1 }

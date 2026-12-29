@@ -56,18 +56,18 @@ fn Doc.amounts(d: Doc, cut: u8, n: u64) -> Vec<bool> {
     let out: Vec<bool> = []
     for f in 0..min(d.commas(0, cut) + 1, 200) {
         let some = false
-        let all = true
-        for i in 1..n {
-            let (w, _) = weigh(d.cell_of(i, cut, f), 0, d.cell_of(i, cut, f).len())
-            match w { .Number => some = true, .Word => { all = false; break }, .Empty => () }
-        }
+        let all = for i in 1..n {
+            let s = d.cell_of(i, cut, f)
+            match weigh(s, 0, s.len()).kind { .Number => some = true, .Word => break false, .Empty => () }
+        } else { true }
         out.push(some && all)
     }
     out
 }
 
 fn App.toggle_table(mut a: App) {
-    if !(a.kind is .Csv) { a.say("Only CSV and TSV files show as a table.", true); return }
+    if a.kind is .Markdown { a.say("The preview of Markdown is in the window: edit without -t.", false); return }
+    if !(a.kind is .Csv) { a.say("Only Markdown has a preview, and only CSV and TSV show as a table.", true); return }
     if a.table.cut != 0 {
         a.table = Table {}
         a.order = Order {}

@@ -1,0 +1,224 @@
+/// What stands inside a block of Markdown: words that are strong, slanted, code or a link.
+namespace edit
+
+@derive(Copy, Eq)
+pub struct Style {
+    pub strong: bool = false
+    pub slanted: bool = false
+    pub code: bool = false
+    pub gone: bool = false
+    pub link: bool = false
+    /// Words that stand for a picture.
+    pub picture: bool = false
+}
+
+/// A part of a text in one style. A new row starts before it when `breaks` is true.
+pub struct Words { pub text: str, pub style: Style, pub breaks: bool = false }
+
+/// How far the end of a sign is looked for, so that many lone signs do not cost much.
+const REACH: u64 = 4000
+const DEEP: u64 = 8
+
+struct Reader { out: Vec<Words> = [], breaks: bool = false }
+
+pub fn runs_of(s: str) -> Vec<Words> {
+    let k = Reader {}
+    k.read(s, Style {}, 0)
+    k.out
+}
+
+/// Text in the style of what stands before it goes on there, so a sign that is only a letter costs no part.
+fn Reader.put(mut k: Reader, text: view str, style: Style) {
+    if text.len() == 0 { return }
+    let n = k.out.len()
+    if n > 0 && !k.breaks && k.out[n - 1].style == style { k.out[n - 1].text.push(text); return }
+    k.out.push(Words { text: text.to_owned(), style, breaks: k.breaks && n > 0 })
+    k.breaks = false
+}
+
+fn Reader.read(mut k: Reader, s: str, style: Style, deep: u64) {
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < s.len() {
+        match s.byte(i) {
+            '\\' | '`' | '*' | '_' | '~' | '[' | '!' | '<' | '&' | '\n' | 'h' => {
+                let to = i
+                if s.byte(i) == '\n' { while to > from && s.byte(to - 1) == ' ' { to -= 1 } }
+                k.put(s[from..to], style)
+                i = k.sign(s, i, style, deep)
+                from = i
+            },
+            _ => i += 1,
+        }
+    }
+    k.put(s[from..s.len()], style)
+}
+
+/// Reads what the sign at `i` begins, or takes it as a letter. Gives the byte after it.
+fn Reader.sign(mut k: Reader, s: str, i: u64, style: Style, deep: u64) -> u64 {
+    let more = i + 1 < s.len()
+    let end = match s.byte(i) {
+        '\n' => {
+            if i >= 2 && s.byte(i - 1) == ' ' && s.byte(i - 2) == ' ' { k.breaks = true } else { k.put(" ", style) }
+            i + 1
+        },
+        '\\' => k.escape(s, i, style),
+        '`' => k.code(s, i, style),
+        '*' | '_' | '~' => if deep < DEEP { k.strength(s, i, style, deep) } else { i },
+        '!' => if more && s.byte(i + 1) == '[' { k.link(s, i + 1, Style { picture: true, ..style }, deep) } else { i },
+        '[' => k.link(s, i, Style { link: true, ..style }, deep),
+        '<' => k.tag(s, i, style),
+        '&' => k.entity(s, i, style),
+        _ => k.address(s, i, style),
+    }
+    if end > i { return end }
+    k.put(s[i..i + 1], style)
+    i + 1
+}
+
+fn punct(b: u8) -> bool { b > ' ' && b < 127 && !((b >= '0' && b <= '9') || (word_byte(b) && b != '_')) }
+
+fn Reader.escape(mut k: Reader, s: str, i: u64, style: Style) -> u64 {
+    if i + 1 >= s.len() { return i }
+    if s.byte(i + 1) == '\n' { k.breaks = true; return i + 2 }
+    if !punct(s.byte(i + 1)) { return i }
+    k.put(s[i + 1..i + 2], style)
+    i + 2
+}
+
+fn Reader.code(mut k: Reader, s: str, i: u64, style: Style) -> u64 {
+    let n = run_of(s, i, '`')
+    let at = i + n
+    let e = code_end(s, at, n)
+    if e >= s.len() { k.put(s[i..at], style); return at }
+    let text = s[at..e].clone().replace("\n", " ")
+    let m = text.len()
+    let wide = m > 2 && text.byte(0) == ' ' && text.byte(m - 1) == ' '
+    k.put(if wide { text[1..m - 1] } else { text[0..m] }, Style { code: true, ..style })
+    e + n
+}
+
+/// Where `n` signs of code end, or the end of the text.
+fn code_end(s: str, from: u64, n: u64) -> u64 {
+    let i = from
+    while i < s.len() && i < from + REACH {
+        if s.byte(i) != '`' { i += 1; continue }
+        let m = run_of(s, i, '`')
+        if m == n { return i }
+        i += m
+    }
+    s.len()
+}
+
+/// Strong, slanted or struck out: from its sign to the same sign.
+fn Reader.strength(mut k: Reader, s: str, i: u64, style: Style, deep: u64) -> u64 {
+    let b = s.byte(i)
+    let run = run_of(s, i, b)
+    let at = i + run
+    let opens = run <= 3 && at < s.len() && !blank(s.byte(at)) && s.byte(at) != '\n' && (b != '~' || run == 2)
+        && (b != '_' || i == 0 || !word_byte(s.byte(i - 1)))
+    let e = if opens { strength_end(s, at, b, run) } else { s.len() }
+    if e >= s.len() { k.put(s[i..at], style); return at }
+    let inner = if b == '~' { Style { gone: true, ..style } }
+        else { Style { strong: style.strong || run >= 2, slanted: style.slanted || run != 2, ..style } }
+    k.read(s[at..e], inner, deep + 1)
+    e + run
+}
+
+fn strength_end(s: str, from: u64, b: u8, n: u64) -> u64 {
+    let i = from
+    while i < s.len() && i < from + REACH {
+        let c = s.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == '`' {
+            let m = run_of(s, i, '`')
+            let e = code_end(s, i + m, m)
+            i = if e < s.len() { e + m } else { i + m }
+            continue
+        }
+        if c != b { i += 1; continue }
+        let m = run_of(s, i, b)
+        let end = i + m
+        let closes = i > from && !blank(s.byte(i - 1)) && (b != '_' || end >= s.len() || !word_byte(s.byte(end)))
+        // Three signs can end an inner part and this one. Then the last of them are the ones for this one.
+        if closes && (m == n || (m == 3 && n < 3)) { return end - n }
+        i = end
+    }
+    s.len()
+}
+
+/// Where the bracket at `i` closes, or the end of the text.
+fn bracket_end(s: str, from: u64, open: u8, shut: u8) -> u64 {
+    let deep: u64 = 0
+    let i = from
+    while i < s.len() && i < from + REACH {
+        let c = s.byte(i)
+        if c == '\\' { i += 2; continue }
+        if c == open { deep += 1 } else if c == shut { if deep <= 1 { return i }; deep -= 1 }
+        i += 1
+    }
+    s.len()
+}
+
+/// `[words](address)` and `[words][name]`. Only the words show.
+fn Reader.link(mut k: Reader, s: str, i: u64, style: Style, deep: u64) -> u64 {
+    if deep >= DEEP { return 0 }
+    let e = bracket_end(s, i, '[', ']')
+    if e + 1 >= s.len() || (s.byte(e + 1) != '(' && s.byte(e + 1) != '[') { return 0 }
+    let end = if s.byte(e + 1) == '(' { bracket_end(s, e + 1, '(', ')') } else { bracket_end(s, e + 1, '[', ']') }
+    if end >= s.len() { return 0 }
+    k.read(s[i + 1..e], style, deep + 1)
+    end + 1
+}
+
+/// Tags of HTML do not show. A break makes a new row, and a picture shows its words.
+fn Reader.tag(mut k: Reader, s: str, i: u64, style: Style) -> u64 {
+    let more = s[i..s.len()].clone()
+    if more.starts_with("<!--") { return i + (try { more.find("-->")? + 3 } catch { std.NotFound => 0 }) }
+    let e = std.bytes.find_byte(s, i, s.len(), '>')
+    if e >= s.len() || i + 1 >= e { return i }
+    let text = s[i + 1..e].clone()
+    if !text.contains(" ") && (text.contains("://") || text.contains("@")) {
+        k.put(text, Style { link: true, ..style })
+        return e + 1
+    }
+    let first = text.byte(0)
+    if first != '/' && !(word_byte(first) && first > '9') { return i }
+    let low = std.text.ascii_lower_str(text)
+    if low == "br" || low == "br/" || low == "br /" { k.breaks = true }
+    if low.starts_with("img") { k.put(word_after(text, "alt="), Style { picture: true, ..style }) }
+    e + 1
+}
+
+/// The text in quotes after a name in a tag.
+fn word_after(s: str, name: str) -> str {
+    let at = try { s.find(name)? } catch { std.NotFound => return "" }
+    let from = at + name.len()
+    if from >= s.len() || (s.byte(from) != '"' && s.byte(from) != '\'') { return "" }
+    let e = std.bytes.find_byte(s, from + 1, s.len(), s.byte(from))
+    s[from + 1..e].clone()
+}
+
+const ENTITIES: [(str, str); 12] = [
+    ("&amp;", "&"), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&#39;", "'"),
+    ("&nbsp;", " "), ("&copy;", "©"), ("&middot;", "·"), ("&bull;", "•"), ("&rarr;", "→"), ("&times;", "×"),
+]
+
+fn Reader.entity(mut k: Reader, s: str, i: u64, style: Style) -> u64 {
+    for e in ENTITIES {
+        if s[i..s.len()].starts_with(e.0) { k.put(e.1, style); return i + e.0.len() }
+    }
+    i
+}
+
+/// An address that stands in the text as it is.
+fn Reader.address(mut k: Reader, s: str, i: u64, style: Style) -> u64 {
+    if !s[i..s.len()].starts_with("https://") && !s[i..s.len()].starts_with("http://") { return i }
+    if i > 0 && word_byte(s.byte(i - 1)) { return i }
+    let e = i
+    while e < s.len() && s.byte(e) > ' ' && s.byte(e) != '<' && s.byte(e) != ')' { e += 1 }
+    // The sign that ends a sentence is not a part of the address.
+    while e > i && ".,;:!?'\"*_".contains(s[e - 1..e]) { e -= 1 }
+    k.put(s[i..e], Style { link: true, ..style })
+    e
+}

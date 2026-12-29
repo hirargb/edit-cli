@@ -1,0 +1,147 @@
+/// Words set into rows of a page, with the widths that the Mac gives them.
+namespace edit.window
+
+/// The slanted letters of the system, usual and strong. The library has no face for them, so the page
+/// asks for them by name. When a Mac does not know the name, the upright letters stand in.
+pub const SLANT: u8 = 16
+pub const SLANT_STRONG: u8 = 17
+const SLANTED: [(u8, str); 2] = [
+    (SLANT, ".AppleSystemUIFontItalic"), (SLANT_STRONG, ".AppleSystemUIFontEmphasizedItalic"),
+]
+/// The ground of code goes this far beyond its letters.
+pub const LIP: f32 = 3.0
+
+/// Which colour a word has: one of the eight of code, or one of these.
+pub const QUIET: u8 = 8
+pub const LINK: u8 = 9
+pub const WHITE: u8 = 10
+
+/// Words in one style at their place, counted from the corner of their block.
+pub struct Put {
+    pub x: f32, pub y: f32, pub w: f32, pub high: f32, pub size: f32, pub text: str,
+    pub face: u8 = 0, pub ink: u8 = 0,
+    /// Whether they stand on a ground of their own, and whether they are struck out.
+    pub code: bool = false, pub gone: bool = false,
+}
+
+/// A place for words, and how they look when their own style says nothing.
+@derive(Copy)
+pub struct Spot { pub x: f32, pub y: f32, pub wide: f32, pub size: f32, pub high: f32, pub strong: bool, pub ink: u8 }
+
+/// How wide a text is in points. Without a window, as in a test, every letter is half as wide as its size.
+pub fn measure(host: u64, text: str, size: f32, face: u8) -> f32 needs { ui.WindowHost } {
+    if text.len() == 0 { return 0.0 }
+    if host == 0 { return std.text.char_count(text).to_f32() * size * 0.5 }
+    ui.WindowHost.measure_text(host, text, size, face.to_u64(), "")
+}
+
+pub fn load_slant(host: u64) needs { ui.WindowHost } {
+    if host == 0 { return }
+    for f in SLANTED { let _ = ui.WindowHost.font(host, f.0.to_u64(), f.1, 0) }
+}
+
+struct Flow { spot: Spot, host: u64, x: f32, y: f32, puts: Vec<Put>, word: Vec<Put>, most: f32, gap: f32 }
+
+/// Sets words into rows. Gives them with the height they take and the width of the longest row.
+pub fn flow(host: u64, words: Vec<edit.Words>, spot: Spot) -> (Vec<Put>, f32, f32) needs { ui.WindowHost } {
+    let k = Flow { spot, host, x: spot.x, y: spot.y, puts: [], word: [], most: 0.0, gap: 0.0 }
+    for w in words {
+        if w.breaks { k.place(); k.down() }
+        k.words(w)
+    }
+    k.place()
+    (k.puts, if k.puts.len() == 0 { 0.0 } else { k.y + spot.high - spot.y }, k.most)
+}
+
+/// A word can have parts in more than one style. Only a blank ends it.
+fn Flow.words(mut k: Flow, w: edit.Words) needs { ui.WindowHost } {
+    let s = w.style
+    let strong = s.strong || k.spot.strong
+    let slanted = s.slanted || s.picture
+    let face = if s.code { ui.FACE_MONO } else if strong && slanted { SLANT_STRONG } else if strong { ui.FACE_SEMIBOLD }
+        else if slanted { SLANT } else { ui.FACE_REGULAR }
+    let size = if s.code { k.spot.size * 0.88 } else { k.spot.size }
+    let ink = if s.link { LINK } else if s.picture { QUIET } else { k.spot.ink }
+    let from: u64 = 0
+    loop {
+        let to = std.bytes.find_byte(w.text, from, w.text.len(), ' ')
+        if to > from {
+            let text = w.text[from..to].clone()
+            let wide = measure(k.host, text, size, face)
+            k.word.push(Put {
+                x: 0.0, y: 0.0, w: wide, high: k.spot.high, size, text, face, ink, code: s.code, gone: s.gone,
+            })
+        }
+        if to >= w.text.len() { return }
+        k.place()
+        k.gap = measure(k.host, " ", size, face)
+        from = to + 1
+    }
+}
+
+fn Flow.down(mut k: Flow) { k.x = k.spot.x; k.y += k.spot.high; k.gap = 0.0 }
+
+/// Puts the word that is ready at the end of the row, or on a new one.
+fn Flow.place(mut k: Flow) needs { ui.WindowHost } {
+    if k.word.len() == 0 { return }
+    let wide: f32 = 0.0
+    for p in k.word { wide += p.w + if p.code { 2.0 * LIP } else { 0.0 } }
+    let right = k.spot.x + k.spot.wide
+    if k.x > k.spot.x && k.x + k.gap + wide > right { k.down() }
+    let first = true
+    let word: Vec<Put> = []
+    std.mem.swap(mut word, mut k.word)
+    for p in word {
+        let gap = if first && k.x > k.spot.x { k.gap } else { 0.0 }
+        first = false
+        if p.w > k.spot.wide { k.cut(p) } else { k.set(p, gap) }
+    }
+    k.gap = 0.0
+}
+
+/// Words that look alike and stand side by side are drawn as one.
+fn Flow.set(mut k: Flow, p: Put, gap: f32) {
+    let n = k.puts.len()
+    let at = k.x + gap
+    if n > 0 {
+        if goes_on(k.puts[n - 1], p, k.x, k.y) {
+            if gap > 0.0 { k.puts[n - 1].text.push(" ") }
+            k.puts[n - 1].text.push(p.text)
+            k.puts[n - 1].w = at + p.w - k.puts[n - 1].x
+            k.ends(k.puts[n - 1].x + k.puts[n - 1].w)
+            return
+        }
+    }
+    // Code keeps its neighbours off its ground.
+    if p.code { at += LIP }
+    if n > 0 && k.puts[n - 1].code && k.puts[n - 1].y == k.y { at += LIP }
+    k.puts.push(Put { x: at, y: k.y, ..p.clone() })
+    k.ends(at + p.w)
+}
+
+fn Flow.ends(mut k: Flow, x: f32) { k.x = x; k.most = larger(k.most, x - k.spot.x) }
+
+/// Whether `p` looks like `l` and starts where it ends.
+fn goes_on(l: Put, p: Put, x: f32, y: f32) -> bool {
+    l.y == y && l.x + l.w == x && l.face == p.face && l.ink == p.ink && l.code == p.code && l.gone == p.gone
+}
+
+/// A word that is wider than the page goes on in the next row, cut between two letters.
+fn Flow.cut(mut k: Flow, p: Put) needs { ui.WindowHost } {
+    let from: u64 = 0
+    while from < p.text.len() {
+        let part = k.spot.wide / p.w * p.text.len().to_f32()
+        let to = p.text.floor_char_boundary(edit.min(p.text.len(), from + edit.max(1, part.to_u64())))
+        if to <= from { to = edit.after(p.text, from) }
+        let text = p.text[from..to].clone()
+        let wide = measure(k.host, text, p.size, p.face)
+        while wide > k.spot.wide && edit.before(p.text, to) > from {
+            to = edit.before(p.text, to)
+            text = p.text[from..to].clone()
+            wide = measure(k.host, text, p.size, p.face)
+        }
+        if k.x > k.spot.x { k.down() }
+        k.set(Put { w: wide, text, ..p.clone() }, 0.0)
+        from = to
+    }
+}

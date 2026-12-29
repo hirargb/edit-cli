@@ -56,6 +56,7 @@ pub struct Win {
     /// What an input method shows before its text is final.
     pub compose: str = ""
     pub host: u64 = 0
+    pub page: Page = Page {}
 }
 
 /// Whether a bar for typing stands above the text.
@@ -137,6 +138,7 @@ fn Win.rail(mut w: Win, y: f32) {
 /// One key, button or move. What it needs from outside comes back.
 pub fn Win.take(mut w: Win, move said: Said) -> edit.Act {
     w.blinks = 0
+    if w.page_take(said) is .Some(act) { return act }
     let was = w.app.top
     let act = edit.Act.None
     match move said {

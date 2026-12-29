@@ -1,0 +1,20 @@
+/// How much work the preview does when it opens. Its scroll needs the Mac for the widths of the
+/// letters, so `tests/window_speed.py` measures that one.
+namespace edit.window
+
+fn page_text(n: u64) -> str {
+    let t = ""
+    for i in 0..n {
+        t.push("## Part $i\n\nSome **strong** words and `code_$i` with a [link](https://a.b) that go on for a while, ")
+        t.push("so that a row has to end.\n\n- one\n- two\n\n```rust\nfn f_$i() -> u64 { $i }\n```\n\n")
+    }
+    t
+}
+
+/// Reads the blocks of 220,000 lines, which happens once when the preview opens.
+pub fn bench_page_open(mut b: std.perf.Bencher) -> u64 {
+    let d = edit.Doc.new(page_text(20000))
+    let n: u64 = 0
+    while b.step() { n += edit.blocks_of(d).len() }
+    n
+}

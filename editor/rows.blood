@@ -107,8 +107,11 @@ pub fn App.arrange(mut a: App) needs { std.tasks.Tasks } {
     a.order.of = a.doc.lines
     a.order.on = true
     if asked {
-        // The view starts at its first row, and so does the cursor.
-        a.go(Pos { line: a.line_at(1), col: 0 }, false)
+        // The view starts at its first row, and so does the cursor, in the column where it was.
+        let (field, _, _) = field_at(a.doc.line(a.cur.line), a.table.cut, a.cur.col)
+        let line = a.line_at(1)
+        let (col, _) = field_span(a.doc.line(line), 0, a.doc.len_of(line), a.table.cut, field)
+        a.go(Pos { line, col }, false)
         a.top = Pos { line: 1, col: 0 }
     }
     a.follow()

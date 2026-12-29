@@ -1,0 +1,75 @@
+/// The keys and moves of the preview.
+namespace edit.window
+
+const READ_ONLY: str = "This is the preview. Cmd T goes back to the text."
+
+/// What the page does with a key or a move. Nothing when it is not for the page.
+pub fn Win.page_take(mut w: Win, said: Said) -> Option<edit.Act> {
+    if !(w.app.kind is .Markdown) || w.sheet() { return .None }
+    match said {
+        .Key { code, mods } => return if w.app.mode is .Edit { w.page_key(code, mods) } else { .None },
+        .Text { text } => {
+            if !w.page.on || !(w.app.mode is .Edit) { return .None }
+            if text == " " { w.turn(w.room() * 0.9) } else { w.app.say(READ_ONLY, false) }
+        },
+        .Wheel { dy, .. } => { if !w.page.on { return .None }; w.turn(dy) },
+        .Down { x, y, .. } => {
+            if !w.page.on { return .None }
+            if x >= w.w - RAIL { w.hold = .Rail; w.page_rail(y) }
+        },
+        .Move { y, .. } => { if !w.page.on { return .None }; if w.hold is .Rail { w.page_rail(y) } },
+        .Up => { if !w.page.on { return .None }; w.hold = .None },
+        _ => return .None,
+    }
+    .Some(.None)
+}
+
+fn Win.turn(mut w: Win, by: f32) { w.page.push += by; w.page.moved = true }
+
+/// The page goes to where the rail at the side is held.
+fn Win.page_rail(mut w: Win, y: f32) {
+    let part = y / w.room()
+    let line = count_of((if part < 0.0 { 0.0 } else { part }) * w.app.doc.lines.to_f32())
+    w.page.top = w.page.block_at(line)
+    w.page.off = 0.0
+    w.page.moved = true
+}
+
+fn Win.page_end(mut w: Win, last: bool) {
+    w.page.top = if last { edit.less(w.page.blocks.len(), 1) } else { 0 }
+    w.page.off = 0.0
+    w.page.moved = true
+}
+
+fn Win.page_key(mut w: Win, code: u32, mods: u8) -> Option<edit.Act> {
+    let cmd = mods & (terminal.MOD_SUPER | terminal.MOD_CTRL) != 0
+    if cmd && code == 't' {
+        if w.page.on { w.close_page() } else { w.open_page() }
+        return .Some(.None)
+    }
+    if !w.page.on { return .None }
+    let step = w.lh * 2.0
+    let leaf = w.room() * 0.9
+    match code {
+        edit.KEY_ESCAPE => w.close_page(),
+        edit.KEY_UP => if cmd { w.page_end(false) } else { w.turn(-step) },
+        edit.KEY_DOWN => if cmd { w.page_end(true) } else { w.turn(step) },
+        edit.KEY_HOME => w.page_end(false),
+        edit.KEY_END => w.page_end(true),
+        edit.KEY_PAGE_UP => w.turn(-leaf),
+        edit.KEY_PAGE_DOWN => w.turn(leaf),
+        edit.KEY_F1 => return .None,
+        _ => {
+            if cmd {
+                match code {
+                    's' | 'w' | 'o' => return .None,
+                    // These work on the text, so the text comes back first.
+                    'f' | 'g' | 'l' | 'r' => { w.close_page(); return .None },
+                    _ => (),
+                }
+            }
+            w.app.say(READ_ONLY, false)
+        },
+    }
+    .Some(.None)
+}

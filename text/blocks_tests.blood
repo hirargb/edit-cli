@@ -1,0 +1,148 @@
+namespace edit
+
+/// The blocks of a text in short: kind, quotes, lists, sign and words.
+fn told(s: str) -> str {
+    let d = Doc.new(s.clone())
+    let out: Vec<str> = []
+    for b in blocks_of(d) {
+        let t = match b.kind {
+            .Heading { level } => "h$level",
+            .Text => "p",
+            .Code { .. } => "code",
+            .Rule => "rule",
+            .Table { .. } => "table",
+        }
+        for _ in 0..b.quotes { t.push(">") }
+        for _ in 0..b.lists { t.push("-") }
+        match b.sign {
+            .None => (),
+            .Dot => t.push("o"),
+            .Number { n } => t.push("$n."),
+            .Open => t.push("[]"),
+            .Done => t.push("[x]"),
+        }
+        match b.kind {
+            .Heading { .. } | .Text => t.push(" ${block_text(d, b)}"),
+            .Code { .. } | .Table { .. } => t.push(" ${b.from}..${b.to}"),
+            .Rule => (),
+        }
+        out.push(t.replace("\n", "/"))
+    }
+    std.text.join(out, " | ")
+}
+
+fn is(text: str, want: str) needs { std.test.Asserts } {
+    std.test.assert_eq("blocks", told(text), want)
+}
+
+test "headings, paragraphs and rules" {
+    is("# One\n\n## Two ##\ntext\nmore\n\n---\n#no\n", "h1 One | h2 Two | p text/more | rule | p #no")
+    is("One\n===\nTwo\n---\nend", "h1 One | h2 Two | p end")
+    is("####### seven\n#\n", "p ####### seven | h1 ")
+}
+
+test "lists lie in lists, with numbers and boxes" {
+    is("- a\n- b\n  - c\n    more\n- d\n", "p-o a | p-o b | p--o c/more | p-o d")
+    is("3. a\n4. b\n\n   under b\n\nout\n", "p-3. a | p-4. b | p- under b | p out")
+    is("- [ ] a\n- [x] b\n- [y] c\n", "p-[] a | p-[x] b | p-o [y] c")
+    is("* a\nstill a\n* * *\n", "p-o a/still a | rule")
+    is("- a\n---\nb\n", "p-o a | rule | p b")
+    is("-no\n1.no\n", "p -no/1.no")
+}
+
+test "code keeps its lines" {
+    is("a\n```rust\nfn x\n\n# no\n```\nb\n", "p a | code 2..5 | p b")
+    is("~~~\n```\n~~~\n```\nto the end\n", "code 1..2 | code 4..6")
+    is("a\n\n    code\n\n    more\n\nb\n", "p a | code 2..5 | p b")
+    is("- a\n\n  ```\n  x\n  ```\n- b\n", "p-o a | code- 3..4 | p-o b")
+    let long = "```\n"
+    for _ in 0..150 { long.push("x\n") }
+    is("$long```\n", "code 1..61 | code 61..121 | code 121..151")
+    assert code_of("> \t  x", 4) == "  x" && code_of("  x", 4) == "x"
+}
+
+test "quotes hold blocks of their own" {
+    is("> a\nb\n> - c\n\nd\n", "p> a/b | p>-o c | p d")
+    is("> > a\n> b\n", "p>> a/b")
+    is("> ```\n> x\n> ```\n> y\n", "code> 1..2 | p> y")
+}
+
+test "tables, and what only looks like one" {
+    is("| a | b |\n|---|:-:|\n| 1 | 2 |\nend\n", "table 0..3 | p end")
+    is("a | b\nno\n", "p a | b/no")
+    let long = "a|b\n-|-\n"
+    for _ in 0..100 { long.push("1|2\n") }
+    is(long, "table 0..62 | table 62..102")
+    assert cells_of("| a | `b` \\| c |  |") == ["a", "`b` \\| c", ""]
+    assert cells_of("a|b") == ["a", "b"] && cells_of("|") == [""]
+}
+
+test "what is not text does not show" {
+    is("---\ntitle: x\n---\n# A\n", "code 1..2 | h1 A")
+    is("a\n<!-- no\n# no\n-->\nb\n\n[x]: https://a.b\n", "p a | p b")
+    is("", "")
+    is("\n\n", "")
+}
+
+/// Words with a sign for their style before them.
+fn styled(s: str) -> str {
+    let out = ""
+    for r in runs_of(s) {
+        if r.breaks { out.push("/") }
+        let k = r.style
+        if k.strong { out.push("*") }
+        if k.slanted { out.push("_") }
+        if k.gone { out.push("~") }
+        if k.code { out.push("`") }
+        if k.link { out.push("@") }
+        if k.picture { out.push("!") }
+        out.push("{${r.text}}")
+    }
+    out
+}
+
+fn reads(text: str, want: str) needs { std.test.Asserts } {
+    std.test.assert_eq("words", styled(text), want)
+}
+
+test "strong, slanted and struck out words" {
+    reads("a **b** *c* _d_ ~~e~~ ***f***", "{a }*{b}{ }_{c}{ }_{d}{ }~{e}{ }*_{f}")
+    reads("*a **b** c* **a *b***", "_{a }*_{b}_{ c}{ }*{a }*_{b}")
+    reads("2 * 3 * 4, a_b_c, **open, * a*", "{2 * 3 * 4, a_b_c, **open, * a*}")
+    reads("\\*a\\* \\q", "{*a* \\q}")
+    reads("**a\nb**", "*{a b}")
+}
+
+test "code, links, pictures and tags" {
+    reads("`a*b*` ``c`d`` `open", "`{a*b*}{ }`{c`d}{ `open}")
+    reads("[a **b**](x_y_z(1)) [c][d] [e]", "@{a }*@{b}{ }@{c}{ [e]}")
+    reads("![pic](a.png) [![in](b)](c)", "!{pic}{ }@!{in}")
+    reads("<https://a.b> or https://c.d/e_f_g. (http://h.i)",
+        "@{https://a.b}{ or }@{https://c.d/e_f_g}{. (}@{http://h.i}{)}")
+    reads("a<br>b  \nc\\\nd <b>e</b> <img src=x alt=\"f\"> 1 < 2 > 1", "{a}/{b}/{c}/{d e }!{f}{ 1 < 2 > 1}")
+    reads("&lt;a&gt; &amp; &no; the <!-- not --> end", "{<a> & &no; the  end}")
+}
+
+test "no text breaks the reader, whatever it holds" {
+    let signs = "*_`[]()!<>~\\&\n #-|:h1. \t"
+    let r: u64 = 7
+    for _ in 0..3000 {
+        let t = ""
+        r = (r * 48271 + 11) % 2147483647
+        for _ in 0..r % 40 {
+            r = (r * 48271 + 11) % 2147483647
+            let i = r % signs.len()
+            t.push(signs[i..i + 1])
+            if r % 7 == 0 { t.push("é日") }
+        }
+        let d = Doc.new(t.clone())
+        let at: u64 = 0
+        for b in blocks_of(d) {
+            // Every block stands after the one before it.
+            assert b.from >= at && b.to >= b.from && b.to <= d.lines
+            at = b.to
+            if b.kind is .Text | .Heading { .. } { let _ = runs_of(block_text(d, b)) }
+            for i in b.from..b.to { let _ = cells_of(d.line(i)); let _ = code_of(d.line(i), 3) }
+        }
+    }
+}
