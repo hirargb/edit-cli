@@ -50,15 +50,15 @@ Homebrew 7 wants the `trust` line for any formula outside its own collection.
 **Mac, without Homebrew**
 
 ```sh
-curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.5.0/edit-0.5.0-macos-arm64.tar.gz | tar -xz
-mkdir -p ~/.local/bin && cp edit-0.5.0-macos-arm64/edit* ~/.local/bin/
+curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.5.1/edit-0.5.1-macos-arm64.tar.gz | tar -xz
+mkdir -p ~/.local/bin && cp edit-0.5.1-macos-arm64/edit* ~/.local/bin/
 ```
 
 **Linux, without Homebrew**
 
 ```sh
-curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.5.0/edit-0.5.0-linux-x64.tar.gz | tar -xz
-mkdir -p ~/.local/bin && cp edit-0.5.0-linux-x64/edit ~/.local/bin/
+curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.5.1/edit-0.5.1-linux-x64.tar.gz | tar -xz
+mkdir -p ~/.local/bin && cp edit-0.5.1-linux-x64/edit ~/.local/bin/
 ```
 
 On an ARM machine, write `arm64` instead of `x64`.
