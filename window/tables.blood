@@ -79,6 +79,11 @@ fn Laid.table(
             let turn = if c >= side.len() { Side.Left } else { side[c] }
             let rest = larger(room - n, 0.0)
             let more = match turn { .Left => 0.0, .Middle => rest / 2.0, .Right => rest }
+            // An empty cell stands there too, so that a copy keeps its columns.
+            if puts.len() == 0 {
+                puts.push(Put { x: spot.x, y: spot.y, w: 0.0, high: spot.high, size: spot.size, text: "" })
+            }
+            puts[0].join = if c == 0 { .Line } else { .Cell }
             for q in puts { l.puts.push(Put { x: q.x + more, ..q.clone() }) }
             high = larger(high, h)
             at += w[c]

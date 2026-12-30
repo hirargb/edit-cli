@@ -16,12 +16,17 @@ pub const QUIET: u8 = 8
 pub const LINK: u8 = 9
 pub const WHITE: u8 = 10
 
+/// What stands before a piece in the text: a row that ends at a blank has one there too.
+@derive(Copy, Eq)
+pub enum Join { None, Blank, Line, Cell, Sign }
+
 /// Words in one style at their place, counted from the corner of their block.
 pub struct Put {
     pub x: f32, pub y: f32, pub w: f32, pub high: f32, pub size: f32, pub text: str,
     pub face: u8 = 0, pub ink: u8 = 0,
     /// Whether they stand on a ground of their own, and whether they are struck out.
     pub code: bool = false, pub gone: bool = false,
+    pub join: Join = Join.None,
 }
 
 /// A place for words, and how they look when their own style says nothing.
@@ -40,13 +45,13 @@ pub fn load_slant(host: u64) needs { ui.WindowHost } {
     for f in SLANTED { let _ = ui.WindowHost.font(host, f.0.to_u64(), f.1, 0) }
 }
 
-struct Flow { spot: Spot, host: u64, x: f32, y: f32, puts: Vec<Put>, word: Vec<Put>, most: f32, gap: f32 }
+struct Flow { spot: Spot, host: u64, x: f32, y: f32, puts: Vec<Put>, word: Vec<Put>, most: f32, gap: f32, join: Join }
 
 /// Sets words into rows. Gives them with the height they take and the width of the longest row.
 pub fn flow(host: u64, words: Vec<edit.Words>, spot: Spot) -> (Vec<Put>, f32, f32) needs { ui.WindowHost } {
-    let k = Flow { spot, host, x: spot.x, y: spot.y, puts: [], word: [], most: 0.0, gap: 0.0 }
+    let k = Flow { spot, host, x: spot.x, y: spot.y, puts: [], word: [], most: 0.0, gap: 0.0, join: .None }
     for w in words {
-        if w.breaks { k.place(); k.down() }
+        if w.breaks { k.place(); k.down(); k.join = .Line }
         k.words(w)
     }
     k.place()
@@ -75,6 +80,7 @@ fn Flow.words(mut k: Flow, w: edit.Words) needs { ui.WindowHost } {
         if to >= w.text.len() { return }
         k.place()
         k.gap = measure(k.host, " ", size, face)
+        if k.join is .None { k.join = .Blank }
         from = to + 1
     }
 }
@@ -91,12 +97,14 @@ fn Flow.place(mut k: Flow) needs { ui.WindowHost } {
     let first = true
     let word: Vec<Put> = []
     std.mem.swap(mut word, mut k.word)
+    if word.len() > 0 { word[0].join = k.join }
     for p in word {
         let gap = if first && k.x > k.spot.x { k.gap } else { 0.0 }
         first = false
         if p.w > k.spot.wide { k.cut(p) } else { k.set(p, gap) }
     }
     k.gap = 0.0
+    k.join = .None
 }
 
 /// Words that look alike and stand side by side are drawn as one.
@@ -141,7 +149,7 @@ fn Flow.cut(mut k: Flow, p: Put) needs { ui.WindowHost } {
             wide = measure(k.host, text, p.size, p.face)
         }
         if k.x > k.spot.x { k.down() }
-        k.set(Put { w: wide, text, ..p.clone() }, 0.0)
+        k.set(Put { w: wide, text, join: if from == 0 { p.join } else { .None }, ..p.clone() }, 0.0)
         from = to
     }
 }

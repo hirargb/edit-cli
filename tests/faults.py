@@ -16,7 +16,12 @@ ONLY = sys.argv[3] if len(sys.argv) > 3 else ""
 WORKERS = 3
 MOST_TIME, MOST_MB = 60, 2000
 # These talk to a real terminal or start programs, so tests/real.py looks after them.
-OUTSIDE = {"shell/tty.blood", "shell/main.blood", "shell/draw.blood", "shell/clip.blood", "shell/saving.blood", "shell/file.blood"}
+OUTSIDE = {"shell/tty.blood", "shell/main.blood", "shell/draw.blood", "shell/clip.blood", "shell/saving.blood", "shell/file.blood",
+           # These draw or speed-test, which tests/window.py looks after.
+           "window/host.blood", "window/paint.blood", "window/leaf.blood", "window/grid.blood", "window/chrome.blood", "window/sheet.blood",
+           "window/bench.blood", "window/bench_page.blood"}
+# The window builds on a Mac only, so its faults are asked for by name: window/ as the part of a path.
+PARTS = ["window"] if ONLY.startswith("window") else ["text", "editor", "shell"]
 SWAPS = [(r" == ", " != "), (r" != ", " == "), (r" < ", " <= "), (r" <= ", " < "), (r" > ", " >= "), (r" >= ", " > "),
          (r" \+ 1\b", ""), (r" - 1\b", ""), (r" && ", " || "), (r" \|\| ", " && "), (r"\btrue\b", "false"), (r"\bfalse\b", "true"),
          (r"\bif !", "if "), (r"=> a\.\w+\([^()]*\),$", "=> (),"), (r" \+= 1\b", " += 2"), (r"\bmin\(", "max("), (r"\bmax\(", "min(")]
@@ -25,7 +30,7 @@ ENV = {**os.environ, "PATH": os.path.expanduser("~/.blood/bin") + ":" + os.envir
 def places():
     """Every place where a fault can go: the file, the line and the changed line."""
     out = []
-    for path in sorted(glob.glob(TOP + "/text/*.blood") + glob.glob(TOP + "/editor/*.blood") + glob.glob(TOP + "/shell/*.blood")):
+    for path in sorted(p for part in PARTS for p in glob.glob(f"{TOP}/{part}/*.blood")):
         name = os.path.relpath(path, TOP)
         if name.endswith("_tests.blood") or name in OUTSIDE or ONLY not in name: continue
         for n, line in enumerate(open(path).read().split("\n")):
@@ -38,12 +43,12 @@ def size_of(group):
     r = subprocess.run(["ps", "-axo", "pgid=,rss="], capture_output=True, text=True).stdout
     return sum(int(l.split()[1]) for l in r.split("\n") if l.split() and int(l.split()[0]) == group) / 1024
 
-def tests(folder):
+def tests(folder, most=MOST_TIME):
     """Runs the code tests of a copy. Gives `good`, `caught` or `no code`."""
-    p = subprocess.Popen(["nice", "-n", "10", "blood", "test", "./text", "./editor", "./shell", "--fail-fast", "--timeout", "10"], cwd=folder,
+    p = subprocess.Popen(["nice", "-n", "10", "blood", "test", *(f"./{part}" for part in PARTS), "--fail-fast", "--timeout", "10"], cwd=folder,
                          env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     out = []; reader = threading.Thread(target=lambda: out.append(p.stdout.read())); reader.start()
-    until = time.time() + MOST_TIME; over = False
+    until = time.time() + most; over = False
     while p.poll() is None:
         if time.time() > until or size_of(p.pid) > MOST_MB: over = True; os.killpg(p.pid, signal.SIGKILL); break
         time.sleep(0.3)
@@ -60,7 +65,7 @@ def main():
             to = os.path.join(root, str(i))
             shutil.copytree(TOP, to, ignore=shutil.ignore_patterns("reference", "out", ".git", "images"))
             free.append(to)
-        with ThreadPoolExecutor(WORKERS) as pool: first = list(pool.map(tests, free))
+        with ThreadPoolExecutor(WORKERS) as pool: first = list(pool.map(lambda f: tests(f, 300), free))  # All is built here once.
         if first != ["good"] * WORKERS: sys.exit(f"the tests do not pass without a fault: {first}")
         all_places = places(); random.Random(SEED).shuffle(all_places)
         lock = threading.Lock(); caught = []; lived = []

@@ -86,7 +86,7 @@ On Linux, `edit` always stays in the terminal, so you can leave out `-t`.
 - **Quick edits.** Fix a config, a script or a commit message and get back to work.
 - **Huge files.** Open a 200 MB log and search it right away.
 - **CSV and TSV.** Edit cells in a real table. Click a column to sort it, or press Cmd U to filter the rows. The file keeps its own order.
-- **Markdown.** Press Cmd T to flip between the text and a preview.
+- **Markdown.** Press Cmd T to flip between the text and a preview. You can select and copy in both.
 - **JSON.** Press Cmd J to format it. If it's broken, `edit` takes you to the mistake.
 - **Word documents.** Read the text of DOC, DOCX, RTF and ODT files. Your changes go to a new `.txt`, never into the document.
 

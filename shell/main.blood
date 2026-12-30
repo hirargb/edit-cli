@@ -32,7 +32,7 @@ https://github.com/hirargb/edit-cli
 "
 }
 
-const VERSION: str = "edit 0.5.0\n"
+const VERSION: str = "edit 0.5.1\n"
 
 pub fn main() -> u8 {
     provide {

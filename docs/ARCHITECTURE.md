@@ -56,6 +56,8 @@ Numbers sort before words, empty cells go last in both directions, and equal cel
 
 The preview lays out the blocks on screen and a few around them, and keeps them until the text or the width changes. Long code blocks and tables are split into parts of 60 lines, so one huge block can't hold up a frame.
 
+A selection remembers a block, a piece of it and a letter, not a point on the screen. It stays right while you scroll, and another width clears it. A copy reads like the page: lists keep their signs, table cells get tabs between them, and code comes straight from the file.
+
 It doesn't load images or open links. An image from the web would tell its owner that you opened the file.
 
 Reference links show their text, HTML tags are dropped and footnotes stay as typed.

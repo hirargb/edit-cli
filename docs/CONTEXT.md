@@ -16,6 +16,7 @@ All of this is from 29 and 30 December 2026.
 - Linux builds for x64 and arm64.
 - Documents in short, plain English that tell the reader what to do.
 - More tests before 0.5.0 goes out, and ready Linux downloads so nobody has to build it.
+- Selecting and copying in the Markdown preview too, and a release 0.5.1 with it and the logo.
 - A logo. macOS showed its picture for a command, with "exec" on it, for our window.
 
 ## Rules

@@ -1,0 +1,184 @@
+/// Selecting and copying in the preview. A place is found when the page is set out, so the draw only looks it up.
+namespace edit.window
+
+/// A place in the page: the block, the piece of it and the byte in that piece. `x` is how far in it stands.
+@derive(Copy, Eq)
+pub struct At { pub block: u64 = 0, pub put: u64 = 0, pub col: u64 = 0, pub x: f32 = 0.0 }
+
+/// What the pointer did and the page has not looked at yet.
+@derive(Copy, Eq)
+pub enum Grab { None, Down { clicks: u32, shift: bool }, Drag }
+
+fn At.before(a: At, b: At) -> bool {
+    if a.block != b.block { return a.block < b.block }
+    if a.put != b.put { return a.put < b.put }
+    a.col < b.col
+}
+
+/// Both ends of the selection in reading order.
+pub fn Page.range(p: Page) -> Option<(At, At)> {
+    if p.mark.before(p.cur) { return .Some((p.mark, p.cur)) }
+    if p.cur.before(p.mark) { .Some((p.cur, p.mark)) } else { .None }
+}
+
+fn Page.free(mut p: Page) { p.mark = At {}; p.cur = At {} }
+
+fn Page.all(mut p: Page) { p.mark = At {}; p.cur = At { block: p.blocks.len() } }
+
+/// One click sets the start, two take the word, three the line. A drag goes on from there.
+fn Win.grab(mut w: Win) needs { ui.WindowHost } {
+    let ask = w.page.ask
+    w.page.ask = .None
+    if ask is .None || w.page.blocks.len() == 0 { return }
+    let r = w.room()
+    let y = if w.py < 0.0 { 0.0 } else if w.py >= r { r - 1.0 } else { w.py }
+    let at = w.page.place(w.px - w.page_span().0, y)
+    w.page.cur = at
+    let .Down { clicks, shift } = ask else { return }
+    if clicks < 2 { if !shift { w.page.mark = at }; return }
+    let (a, b) = if clicks == 2 { w.page.word(at) } else { w.page.row(at) }
+    w.page.mark = a
+    w.page.cur = b
+}
+
+/// The place under a point of the page, or the nearest one.
+fn Page.place(p: Page, x: f32, y: f32) -> At needs { ui.WindowHost } {
+    let i = p.top
+    let top = -p.off
+    while i + 1 < p.first + p.laid.len() && y >= top + p.end_of(i) { top += p.end_of(i); i += 1 }
+    let puts = p.laid[i - p.first].puts
+    let best: Option<u64> = .None
+    let (down, side): (f32, f32) = (0.0, 0.0)
+    for k in 0..puts.len() {
+        let q = puts[k]
+        if q.join is .Sign { continue }
+        let v = far(y - top, q.y, q.high)
+        let h = far(x, q.x, q.w)
+        if best is .None || v < down || (v == down && h < side) { best = .Some(k); down = v; side = h }
+    }
+    let .Some(k) = best else { return At { block: i } }
+    let (col, at) = letter(p.sheet.host, puts[k], x - puts[k].x)
+    At { block: i, put: k, col, x: at }
+}
+
+/// How far `x` lies outside of what starts at `from`.
+fn far(x: f32, from: f32, wide: f32) -> f32 {
+    if x < from { from - x } else if x >= from + wide { x - from - wide } else { 0.0 }
+}
+
+fn width_to(host: u64, q: Put, col: u64) -> f32 needs { ui.WindowHost } {
+    if col == q.text.len() { return q.w }
+    measure(host, q.text[0..col].clone(), q.size, q.face)
+}
+
+/// The gap between two letters that is nearest to `x`, and where it stands.
+fn letter(host: u64, q: Put, x: f32) -> (u64, f32) needs { ui.WindowHost } {
+    if x <= 0.0 { return (0, 0.0) }
+    if x >= q.w { return (q.text.len(), q.w) }
+    let ends: Vec<u64> = [0]
+    let at: u64 = 0
+    while at < q.text.len() { at = edit.after(q.text, at); ends.push(at) }
+    let low: u64 = 0
+    let high = ends.len() - 1
+    while low + 1 < high {
+        let m = (low + high) / 2
+        if width_to(host, q, ends[m]) <= x { low = m } else { high = m }
+    }
+    let a = width_to(host, q, ends[low])
+    let b = width_to(host, q, ends[high])
+    if x - a < b - x { (ends[low], a) } else { (ends[high], b) }
+}
+
+fn Page.word(p: Page, at: At) -> (At, At) needs { ui.WindowHost } {
+    let puts = p.laid[at.block - p.first].puts
+    if at.put >= puts.len() { return (at, at) }
+    let q = puts[at.put]
+    let from = at.col
+    let to = at.col
+    while from > 0 && edit.word_byte(q.text.byte(from - 1)) { from -= 1 }
+    while to < q.text.len() && edit.word_byte(q.text.byte(to)) { to += 1 }
+    let host = p.sheet.host
+    (At { col: from, x: width_to(host, q, from), ..at }, At { col: to, x: width_to(host, q, to), ..at })
+}
+
+/// A paragraph, a line of code or a row of a table.
+fn Page.row(p: Page, at: At) -> (At, At) {
+    let puts = p.laid[at.block - p.first].puts
+    if at.put >= puts.len() { return (at, at) }
+    let from = at.put
+    let to = at.put
+    while from > 0 && !(puts[from].join is .Line) { from -= 1 }
+    while to + 1 < puts.len() && !(puts[to + 1].join is .Line | .Sign) { to += 1 }
+    (At { block: at.block, put: from }, At { block: at.block, put: to, col: puts[to].text.len(), x: puts[to].w })
+}
+
+/// Which part of piece `k` of block `i` is selected, from the corner of the block. The blank before it belongs to it.
+fn Page.lit(p: Page, i: u64, k: u64) -> Option<(f32, f32)> {
+    let (a, b) = p.range()?
+    if i < a.block || i > b.block { return .None }
+    let from = if i == a.block { a.put } else { 0 }
+    if k < from || (i == b.block && k > b.put) { return .None }
+    let puts = p.laid[i - p.first].puts
+    let q = puts[k]
+    if q.join is .Sign { return .None }
+    let x = if i == a.block && k == a.put { q.x + a.x } else { q.x }
+    if k > from && puts[k - 1].y == q.y && !(q.join is .Cell) { x = puts[k - 1].x + puts[k - 1].w }
+    let end = if i == b.block && k == b.put { q.x + b.x } else { q.x + q.w }
+    if end > x { .Some((x, end)) } else { .None }
+}
+
+/// The selected text, as it reads: signs of items, cells with a tab between them, and code with its own blanks.
+pub fn Win.page_text(w: Win) -> str needs { ui.WindowHost } {
+    let out = ""
+    let p = w.page
+    let .Some((a, b)) = p.range() else { return out }
+    for i in a.block..edit.min(b.block + 1, p.blocks.len()) {
+        let from = if i == a.block { a } else { At { block: i } }
+        let fresh = from.put == 0 && from.col == 0
+        let part = if fresh && i < b.block { whole(w.app.doc, p.blocks[i]) } else {
+            p.set(w.app.doc, i).text(from, if i == b.block { .Some(b) } else { .None })
+        }
+        if part == "" { continue }
+        if out != "" { out.push(if room_between(.Some(p.blocks[i - 1]), p.blocks[i]) < 0.5 { "\n" } else { "\n\n" }) }
+        if fresh && a.block != b.block { out.push(sign_text(p.blocks[i])) }
+        out.push(part)
+    }
+    out
+}
+
+fn sign_text(b: edit.Block) -> str {
+    let s = match b.sign {
+        .None => return "", .Dot => "- ", .Number { n } => "$n. ", .Done => "- [x] ", .Open => "- [ ] ",
+    }
+    let out = ""
+    for _ in 1..edit.max(1, b.lists.to_u64()) { out.push("  ") }
+    out.push(s)
+    out
+}
+
+/// All the text of a block. It needs no widths, so a whole book is copied without a measure of its words.
+fn whole(d: edit.Doc, b: edit.Block) -> str needs { ui.WindowHost } {
+    if !(b.kind is .Code { .. }) {
+        return lay(d, .None, b, Sheet { host: 0, wide: 1000000.0, size: 10.0 }).text(At {}, .None)
+    }
+    let out = ""
+    for i in b.from..b.to {
+        if i > b.from { out.push("\n") }
+        out.push(edit.code_of(d.line(i), b.at))
+    }
+    out
+}
+
+/// The text of a block from one place to another, or to its end.
+fn Laid.text(l: Laid, a: At, b: Option<At>) -> str {
+    let out = ""
+    for k in a.put..l.puts.len() {
+        let q = l.puts[k]
+        if q.join is .Sign || (b is .Some(z) && k > z.put) { break }
+        if k > a.put { out.push(match q.join { .Blank => " ", .Line => "\n", .Cell => "\t", _ => "" }) }
+        let from = if k == a.put { a.col } else { 0 }
+        let to = if b is .Some(z) && k == z.put { z.col } else { q.text.len() }
+        if to > from { out.push(q.text[from..to]) }
+    }
+    out
+}

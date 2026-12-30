@@ -237,6 +237,17 @@ def previews_markdown(t):
     assert got[at + 1:].startswith("Paragraph ") and 30 < int(got[at + 11:].split()[0]) < 59, got[at:at + 40]
 
 @test
+def selects_and_copies_in_the_preview(t):
+    f = t.file("a.md", "# Name\n\nSome **strong** words\n\n- one\n- two\n")
+    # What the page gives is pasted over the text.
+    t.go("key 0 c t\nwait 80\nkey 0 c a\nwait 40\n" + t.shot("all") + "\nkey 0 c c\nkey 0 c t\nkey 0 c a\nkey 0 c v\n" + OUT, f)
+    same(t.read("a.md"), "Name\n\nSome strong words\n\n- one\n- two")
+    # A drag from the left edge to far right of the first line.
+    g = t.file("b.md", "First line here\n\nSecond\n")
+    t.go("key 0 c t\nwait 80\ndown 60 66\ndrag 400 66\ndrag 800 66\nup 800 66\n" + t.shot("drag") + "\nkey 0 c c\nkey 0 c t\nkey 0 c a\nkey 0 c v\n" + OUT, g)
+    same(t.read("b.md"), "First line here")
+
+@test
 def saves_under_a_name(t):
     t.go("type hello\nkey 0 c s\n" + t.shot("name") + "\nkey 0 c a\ntype " + os.path.join(t.dir, "new.txt") + "\nkey 0 - enter\nwait 100\ntitle\nkey 0 c w\nwait 300")
     same(t.read("new.txt"), "hello")

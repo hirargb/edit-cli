@@ -133,9 +133,9 @@ test "wide tables share the page, and code keeps every letter" {
             for s in l.slabs { assert s.x + s.w <= wide + 0.5 }
         }
         let seen = words_seen(w)
-        assert seen.contains("    one  two") && !seen.contains("z")
+        assert seen.contains("\tone  two") && !seen.contains("z")
         let code = ""
         for p in w.page.laid[1].puts { code.push(p.text) }
-        assert code == "    one  two$long"
+        assert code == "\tone  two$long"
     }
 }

@@ -1,7 +1,7 @@
 /// The editor in a window of the Mac.
 Package {
     name: "edit.window"
-    version: "0.5.0"
+    version: "0.5.1"
     entry: "edit.window.main"
     ffi: Ffi {
         symbols: ["edit_show_logo"]

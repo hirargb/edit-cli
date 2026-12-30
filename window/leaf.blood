@@ -16,8 +16,14 @@ fn Win.leaf(w: Win, mut v: ui.View<Said>, c: Skin) {
     while i >= p.first && i < p.first + p.laid.len() && y < high {
         let l = p.laid[i - p.first]
         if p.blocks[i].kind is .Code { .. } { w.code_ground(mut v, c, i, x, y) } else { slabs(mut v, c, l, x, y) }
-        for q in l.puts {
-            if y + q.y + q.high > 0.0 && y + q.y < high { put(mut v, c, q, x + q.x, y + q.y) }
+        for k in 0..l.puts.len() {
+            let q = l.puts[k]
+            if y + q.y + q.high <= 0.0 || y + q.y >= high { continue }
+            if q.code {
+                fill(mut v, x + q.x - LIP, y + q.y + q.high * 0.1, q.w + 2.0 * LIP, q.high * 0.8, c.hover, 4.0)
+            }
+            if p.lit(i, k) is .Some((a, b)) { fill(mut v, x + a, y + q.y, b - a, q.high, c.pick, 0.0) }
+            if q.text != "" && q.text != "\t" { put(mut v, c, q, x + q.x, y + q.y) }
         }
         y += l.high
         i += 1
@@ -64,7 +70,6 @@ fn Win.code_ground(w: Win, mut v: ui.View<Said>, c: Skin, i: u64, x: f32, y: f32
 }
 
 fn put(mut v: ui.View<Said>, c: Skin, q: Put, x: f32, y: f32) {
-    if q.code { fill(mut v, x - LIP, y + q.high * 0.1, q.w + 2.0 * LIP, q.high * 0.8, c.hover, 4.0) }
     let color = ink_of(c, q.ink)
     let font = ui.Font { face: q.face, explicit_face: true, size_pt: q.size }
     let _ = v.paint_text(q.text, ui.PaintText { at: ui.Rect.new(x, y, q.w + 4.0, q.high), color, font })

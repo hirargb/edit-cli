@@ -13,16 +13,28 @@ pub fn Win.page_take(mut w: Win, said: Said) -> Option<edit.Act> {
             if text == " " { w.turn(w.room() * 0.9) } else { w.app.say(READ_ONLY, false) }
         },
         .Wheel { dy, .. } => { if !w.page.on { return .None }; w.turn(dy) },
-        .Down { x, y, .. } => {
+        .Down { x, y, clicks, shift } => {
             if !w.page.on { return .None }
-            if x >= w.w - RAIL { w.hold = .Rail; w.page_rail(y) }
+            if x >= w.w - RAIL { w.hold = .Rail; w.page_rail(y); return .Some(.None) }
+            w.hold = .Text
+            w.point(x, y, .Down { clicks, shift })
         },
-        .Move { y, .. } => { if !w.page.on { return .None }; if w.hold is .Rail { w.page_rail(y) } },
+        .Move { x, y } => {
+            if !w.page.on { return .None }
+            match w.hold { .Rail => w.page_rail(y), .Text => w.point(x, y, .Drag), .None => () }
+        },
+        // The page runs on while the pointer is held above or below it.
+        .Pull => {
+            if !w.page.on { return .None }
+            if w.pulls() { w.turn(if w.py < 0.0 { -w.lh } else { w.lh }); w.page.ask = .Drag }
+        },
         .Up => { if !w.page.on { return .None }; w.hold = .None },
         _ => return .None,
     }
     .Some(.None)
 }
+
+fn Win.point(mut w: Win, x: f32, y: f32, ask: Grab) { w.px = x; w.py = y; w.page.ask = ask }
 
 fn Win.turn(mut w: Win, by: f32) { w.page.push += by; w.page.moved = true }
 
@@ -63,6 +75,12 @@ fn Win.page_key(mut w: Win, code: u32, mods: u8) -> Option<edit.Act> {
             if cmd {
                 match code {
                     's' | 'w' | 'o' => return .None,
+                    'a' => { w.page.all(); return .Some(.None) },
+                    'c' => {
+                        if w.page.range() is .Some(_) { return .Some(.Copy) }
+                        w.app.say("Select some text first. Cmd A takes all of it.", false)
+                        return .Some(.None)
+                    },
                     // These work on the text, so the text comes back first.
                     'f' | 'g' | 'l' | 'r' => { w.close_page(); return .None },
                     _ => (),

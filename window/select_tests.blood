@@ -1,0 +1,167 @@
+namespace edit.window
+
+const CMD: u8 = terminal.MOD_SUPER
+
+/// Without a window a letter of the text is 7.5 points wide, and a row of it is 24 points high.
+const LETTER: f32 = 7.5
+
+/// The point in the middle of a row of a block, `letters` after its left edge.
+fn at_of(w: Win, block: u64, row: f32, letters: f32) -> (f32, f32) {
+    let y = -w.page.off
+    for i in w.page.top..block { y += w.page.end_of(i) }
+    let l = w.page.laid[block - w.page.first]
+    (w.page_span().0 + letters * LETTER, y + l.pad + row * 24.0 + 12.0)
+}
+
+fn drag(mut w: Win, a: (f32, f32), b: (f32, f32)) needs { ui.WindowHost } {
+    does(mut w, .Down { x: a.0, y: a.1, clicks: 1, shift: false })
+    does(mut w, .Move { x: b.0, y: b.1 })
+    does(mut w, .Up)
+}
+
+fn press(mut w: Win, at: (f32, f32), clicks: u32) needs { ui.WindowHost } {
+    does(mut w, .Down { x: at.0, y: at.1, clicks, shift: false })
+    does(mut w, .Up)
+}
+
+fn all_of(text: str) -> str needs { ui.WindowHost } {
+    let w = read_on(text)
+    does(mut w, .Key { code: 'a', mods: CMD })
+    w.page_text()
+}
+
+test "a drag over the page selects what lies between, both ways" {
+    provide { ui.WindowHost } {
+        let w = read_on("one **two** three\n\nfour five\n")
+        let (a, b) = (at_of(w, 0, 0.0, 4.1), at_of(w, 1, 0.0, 3.9))
+        drag(mut w, a, b)
+        assert w.page_text() == "two three\n\nfour"
+        drag(mut w, b, a)
+        assert w.page_text() == "two three\n\nfour"
+        // Shift moves the end, and a click alone selects nothing.
+        does(mut w, .Down { x: b.0, y: b.1, clicks: 1, shift: false })
+        does(mut w, .Up)
+        assert w.page.range() is .None && w.page_text() == ""
+        let c = at_of(w, 1, 0.0, 9.0)
+        does(mut w, .Down { x: c.0, y: c.1, clicks: 1, shift: true })
+        assert w.page_text() == " five"
+        // The text itself stays as it is.
+        assert !w.app.doc.dirty() && w.app.range() is .None
+    }
+}
+
+test "two clicks take a word and three a line" {
+    provide { ui.WindowHost } {
+        let w = read_on("one (two) three\n\n```\nlet a = 1\n\tb()\n```\n")
+        press(mut w, at_of(w, 0, 0.0, 6.0), 2)
+        assert w.page_text() == "two"
+        press(mut w, at_of(w, 0, 0.0, 1.0), 2)
+        assert w.page_text() == "one"
+        press(mut w, at_of(w, 0, 0.0, 14.0), 2)
+        assert w.page_text() == "three"
+        press(mut w, at_of(w, 0, 0.0, 6.0), 3)
+        assert w.page_text() == "one (two) three"
+        let l = w.page.laid[1]
+        let last = l.puts[l.puts.len() - 1]
+        let (x, y) = at_of(w, 1, 0.0, 0.0)
+        press(mut w, (x + last.x + 1.0, y - 12.0 - l.pad + last.y + 2.0), 3)
+        assert w.page_text() == "\tb()"
+    }
+}
+
+test "a copy of the page reads like the page" {
+    provide { ui.WindowHost } {
+        assert all_of("# A *big* name\n\nSome `code`, a [link](https://a.b)\nand more.  \nNext\n")
+            == "A big name\n\nSome code, a link and more.\nNext"
+        assert all_of("- one\n- two\n  - in\n\n3. x\n4. y\n\n- [x] done\n- [ ] open\n")
+            == "- one\n- two\n  - in\n3. x\n4. y\n- [x] done\n- [ ] open"
+        assert all_of("| a | b | c |\n|--|--:|--|\n| 1 |  | 3 |\n| | 5 | |\n") == "a\tb\tc\n1\t\t3\n\t5\t"
+        assert all_of("a\n\n---\n\nb\n") == "a\n\nb"
+        assert all_of("```\nif a:\n\n\tb  c\n    d\n```\n") == "if a:\n\n\tb  c\n    d"
+        assert all_of("") == ""
+    }
+}
+
+test "a selection inside a block copies the same words as the whole block" {
+    provide { ui.WindowHost } {
+        let long = ""
+        for i in 0..60 { long.push("word$i ") }
+        for s in [
+            "Some `code`, *slanted* and **strong**words, $long and on.",
+            "| a | b |\n|--|--|\n| $long |  |\n|  | y |",
+            "```\nfn a() { 1 }\n\n\t$long\n\t\t\"é\" // x\n```",
+        ] {
+            let w = read_on("$s\n\nEnd\n")
+            does(mut w, .Size { w: 420.0, h: 400.0, focused: true })
+            let n = w.page.laid[0].puts.len() - 1
+            // Rows end where the page is narrow, and a row that ends is not a line of the text.
+            w.page.mark = At {}
+            w.page.cur = At { put: n, col: w.page.laid[0].puts[n].text.len() }
+            assert w.page_text() == whole(w.app.doc, w.page.blocks[0])
+        }
+    }
+}
+
+test "the selection shows on every piece that is copied, and nowhere else" {
+    provide { ui.WindowHost } {
+        let w = read_on("- first **two** three\n\nnext\n")
+        assert w.page.lit(0, 0) is .None
+        press(mut w, at_of(w, 0, 0.0, 9.0), 1)
+        does(mut w, .Key { code: 'a', mods: CMD })
+        let puts = w.page.laid[0].puts.clone()
+        assert puts.len() == 4 && puts[3].join is .Sign && w.page.lit(0, 3) is .None
+        // The blank between two styles is lit as well.
+        assert w.page.lit(0, 1) == .Some((puts[0].x + puts[0].w, puts[1].x + puts[1].w))
+        assert w.page.lit(1, 0) is .Some(_)
+        let x = puts[1].x / LETTER
+        drag(mut w, at_of(w, 0, 0.0, x + 1.0), at_of(w, 0, 0.0, x + 2.0))
+        assert w.page_text() == "w" && w.page.lit(0, 1) == .Some((puts[1].x + LETTER, puts[1].x + 2.0 * LETTER))
+        assert w.page.lit(0, 0) is .None && w.page.lit(0, 2) is .None && w.page.lit(1, 0) is .None
+    }
+}
+
+test "each row of a selection starts at its own left edge" {
+    provide { ui.WindowHost } {
+        let w = read_on("```\nlet a = 1\nlet b = 2\n```\n")
+        does(mut w, .Key { code: 'a', mods: CMD })
+        let puts = w.page.laid[0].puts.clone()
+        let rows: u64 = 0
+        for k in 1..puts.len() {
+            if puts[k].y == puts[k - 1].y { continue }
+            assert w.page.lit(0, k) == .Some((puts[k].x, puts[k].x + puts[k].w))
+            rows += 1
+        }
+        assert rows == 1
+    }
+}
+
+test "the page runs on while the pointer is held below it, and the selection stays" {
+    provide { ui.WindowHost } {
+        let w = read_on(many(300))
+        let a = at_of(w, 1, 0.0, 0.0)
+        does(mut w, .Down { x: a.0, y: a.1, clicks: 1, shift: false })
+        does(mut w, .Move { x: a.0 + 300.0, y: 900.0 })
+        assert w.pulls()
+        for _ in 0..200 { does(mut w, .Pull) }
+        assert w.page.top > 50
+        does(mut w, .Up)
+        let s = w.page_text()
+        assert s.starts_with("Words of 0.\n\nWords of 1.") && s.contains("Words of 90.") && w.app.top.line == 0
+        // Out of view and back, it is still the same.
+        does(mut w, .Key { code: edit.KEY_HOME, mods: 0 })
+        assert w.page_text() == s && w.page.lit(1, 0) is .Some(_)
+        // Another width sets the page out afresh.
+        does(mut w, .Size { w: 500.0, h: 400.0, focused: true })
+        assert w.page.range() is .None
+    }
+}
+
+test "a copy needs a selection, and says so" {
+    provide { ui.WindowHost } {
+        let w = read_on("one\n")
+        assert w.take(.Key { code: 'c', mods: CMD }) is .None
+        assert w.app.note.contains("Select")
+        does(mut w, .Key { code: 'a', mods: CMD })
+        assert w.take(.Key { code: 'c', mods: CMD }) is .Copy
+    }
+}
