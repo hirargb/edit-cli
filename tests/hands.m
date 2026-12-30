@@ -82,6 +82,13 @@ static void step(void) {
     else if ([k isEqual:@"active"]) printf("active %d front %d\n", NSApp.active, [NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier ?: @"" length] > 0);
     else if ([k isEqual:@"mark"]) printf("mark %s %.2f\n", p[1].UTF8String, ms() - began);
     else if ([k isEqual:@"shot"]) shot([l substringFromIndex:5]);
+    // logo <file>: the picture that the Dock shows for the program.
+    else if ([k isEqual:@"logo"]) {
+        NSBitmapImageRep *to = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:128 pixelsHigh:128 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:to];
+        [NSApp.applicationIconImage drawInRect:NSMakeRect(0, 0, 128, 128)];
+        [[to representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:p[1] atomically:YES];
+    }
     else if ([k isEqual:@"close"]) [win performClose:nil];
     else if ([k isEqual:@"quit"]) [NSApp terminate:nil];
     fflush(stdout);

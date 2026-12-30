@@ -3,7 +3,10 @@ Package {
     name: "edit.window"
     version: "0.5.0"
     entry: "edit.window.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: ["edit_show_logo"]
+        macos: Link { c_sources: ["icon.m"], c_flags: ["-fobjc-arc"], frameworks: ["AppKit"] }
+    }
     deps: [
         Dep { name: "edit", source: .Path { path: ".." },
             caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio, .Tty], allow_ffi: true }

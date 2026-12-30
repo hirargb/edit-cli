@@ -38,6 +38,7 @@ If your change is about speed or memory, say what you measured before and after.
 | Script | What it measures |
 | --- | --- |
 | `tools/bench.sh` | Instructions for a keystroke, a scroll, a search and a frame |
+| `tools/logo.sh` | The logo of the README, from the drawing in `window/icon.m` |
 | `python3 -I tests/compare.py out/edit` | `edit -t` against other terminal editors, about 3 minutes |
 | `python3 -I tests/compare.py out/edit --million` | The same with 1,000,000 lines, about 2 minutes |
 | `python3 -I tests/table_speed.py out/edit` | Opening, sorting and filtering 1,000,000 CSV rows |

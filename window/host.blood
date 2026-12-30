@@ -1,16 +1,18 @@
 /// The program of the window: its start, its loop, and the look of the Mac.
 namespace edit.window
 
+extern service Dock { fn show_logo() -> () = "edit_show_logo"; }
+
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.os.Libc, ui.WindowHost,
-        std.tasks.PoolTasks,
+        std.tasks.PoolTasks, Dock,
     } { run(std.os.args()) }
 }
 
 /// `edit` starts this program and has looked at the words of the command already.
 fn run(args: Vec<str>) -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
+    std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks, Dock,
 } {
     let asked = try { edit.ask(args, { p => edit.seen_of(p).there })? } catch { edit.Refused { .. } => return 2 }
     let seen = edit.Seen {}
@@ -44,7 +46,7 @@ fn looks(s: Win) -> ui.app.WindowSpec {
 }
 
 fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks,
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ui.WindowHost, std.tasks.Tasks, Dock,
 } {
     a.window = true
     let w = Win { app: move a, seen, light: light() }
@@ -54,6 +56,7 @@ fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
     let r = ui.app.Runner.open<ui.app.Main, Said>()
     defer r.close()
     let first = true
+    let logo = false
     loop {
         let more = r.next(
             mut w,
@@ -90,6 +93,10 @@ fn window(move a: edit.App, seen: edit.Seen) -> u8 needs {
             w.fit()
             w.app.follow()
             r.invalidate_all()
+        } else if !logo {
+            // The first pass only measures, the second one draws. The Dock takes 5 to 20 ms, so the text goes first.
+            logo = true
+            Dock.show_logo()
         }
         let caret = w.caret()
         let _ = r.with_window(ui.app.MAIN) { mut sh => let _ = sh.set_ime_cursor(caret) }
