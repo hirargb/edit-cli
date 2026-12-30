@@ -3,7 +3,7 @@ Usage: import and use Term(cmd, cols, rows)."""
 import os,pty,select,time,struct,fcntl,termios,re,signal
 class Term:
     def __init__(s,cmd,cols=80,rows=24,env=None,cwd=None):
-        s.cols,s.rows=cols,rows; s.raw=b''; s.out=0
+        s.cols,s.rows=cols,rows; s.raw=b''; s.out=0; s.dead=False
         s.t0=time.perf_counter()
         pid,fd=pty.fork()
         if pid==0:
@@ -27,6 +27,11 @@ class Term:
             if first is None: first=time.perf_counter()
             s.last=time.perf_counter(); s.raw+=d; s.out+=len(d); s.feed(d.decode('utf8','ignore'))
         return first
+    def ready(s,quiet=0.25,most=20):
+        """Waits for the first picture. A key before it goes to the terminal, which keeps Ctrl S for itself."""
+        end=time.perf_counter()+most
+        while not s.out and not s.dead and time.perf_counter()<end: s.read(0.05)
+        s.read(quiet); return s
     def send(s,b,quiet=0.05):
         if isinstance(b,str): b=b.encode()
         i=0

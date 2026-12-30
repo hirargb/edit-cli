@@ -31,7 +31,7 @@ def read(n): return open(n,'rb').read()
 def C(c): return bytes([ord(c.upper())-64])
 UP,DOWN,RIGHT,LEFT=b'\x1b[A',b'\x1b[B',b'\x1b[C',b'\x1b[D'
 def go(*a,cols=80,rows=24,env=None):
-    t=Term([E,'-t',*a],cols,rows,env,D); t.read(0.25); return t
+    return Term([E,'-t',*a],cols,rows,env,D).ready()
 
 t=go('new.txt'); t.send('hello\rworld').send(C('s'),0.2)
 ok('a new file is typed and saved',lambda: os.path.exists('new.txt') and read('new.txt')==b'hello\nworld',lambda: '\n'+t.show())
@@ -101,7 +101,7 @@ if LINUX:
     write('s.txt','over ssh é\n'); t=go('s.txt',env={'WAYLAND_DISPLAY':'','DISPLAY':''}); t.send(b'\x1b[1;2B').send(C('c'),0.3)
     ok('without a screen the terminal gets the copy',lambda: b'\x1b]52;c;'+base64.b64encode('over ssh é\n'.encode()) in t.raw,lambda: t.raw[-300:])
     t.send(b'\x1b[1;5F').send(C('v'),0.3).send(C('s'),0.2); ok('and the editor can paste it',lambda: read('s.txt').decode()=='over ssh é\nover ssh é\n',lambda: read('s.txt')); t.send(C('q')); t.end()
-    t=Term([E,'s.txt'],80,24,None,D); t.read(0.25); ok('it opens in the terminal without -t',lambda: 'over ssh' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
+    t=Term([E,'s.txt'],80,24,None,D).ready(); ok('it opens in the terminal without -t',lambda: 'over ssh' in t.show(),lambda: t.show()); t.send(C('q')); t.end()
 ok('the clipboard file is gone',lambda: not [f for f in os.listdir(os.environ.get('TMPDIR','/tmp')) if f.startswith('edit-clip-')])
 
 big=('é日 line of a large paste\r'*200000).encode(); t=go('p.txt'); t0=time.time(); t.send(b'\x1b[200~'+big+b'\x1b[201~',0.4); el=time.time()-t0; t.send(C('s'),0.6).send(C('q')); t.end()
@@ -145,7 +145,7 @@ write('m.md','# a\n'); t=go('m.md'); t.send(C('t')); ok('the terminal says that 
 
 a=b'A'*3_000_000+b'\n'; b=b'B'+a; write('k.txt',a); whole=0; random.seed(3)
 for i in range(12):
-    write('k.txt',a); t=Term([E,'-t','k.txt'],80,24,None,D); t.read(0.15); t.send('B',0.05); os.write(t.fd,C('s')); time.sleep(random.random()*0.02); os.kill(t.pid,signal.SIGKILL); os.waitpid(t.pid,0); whole+=read('k.txt') in (a,b)
+    write('k.txt',a); t=Term([E,'-t','k.txt'],80,24,None,D).ready(0.15); t.send('B',0.05); os.write(t.fd,C('s')); time.sleep(random.random()*0.02); os.kill(t.pid,signal.SIGKILL); os.waitpid(t.pid,0); whole+=read('k.txt') in (a,b)
 ok('a kill in the middle of a save leaves the old text or the new one',whole==12,whole)
 shutil.rmtree(D)
 print(f'\n{good} passed, {bad} failed'); sys.exit(bad>0)
