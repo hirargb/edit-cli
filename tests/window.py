@@ -106,7 +106,7 @@ def mouse_places_picks_and_drags(t):
 @test
 def shift_click_and_triple_click(t):
     f = t.file("a.txt", "alpha beta\nsecond\nthird\n")
-    t.go("down 34 39\nup 34 39\ndown 74 39 1 s\nup 74 39\ntype X\nwait 700\ndown 60 59 1\nup 60 59\ndown 60 59 2\nup 60 59\ndown 60 59 3\nup 60 59\nkey 0 - back\n" + OUT, f)
+    t.go("down 34 39\nup 34 39\ndown 74 39 1 s\nup 74 39\ntype X\nwait 700\nclicks 60 59 3\nkey 0 - back\n" + OUT, f)
     same(t.read("a.txt"), "X beta\nthird\n")
 
 @test

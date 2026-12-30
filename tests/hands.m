@@ -63,6 +63,11 @@ static void step(void) {
         press(codes[p[3]] ? [codes[p[3]] unsignedShortValue] : key_of(c), flags(p[2]), [p[2] containsString:@"s"] ? c.uppercaseString : c, c);
     }
     else if ([k isEqual:@"down"]) mouse(NSEventTypeLeftMouseDown, a, b, p.count > 3 ? p[3].intValue : 1, p.count > 4 ? flags(p[4]) : 0);
+    // clicks <x> <y> <how many>: all in one step. The window counts by the time at which a click
+    // reaches it, so on a slow computer clicks that wait for their turn would be single ones.
+    else if ([k isEqual:@"clicks"]) { last = spot(a, b);
+        for (int n = 1; n <= p[3].intValue; n++) for (int up = 0; up < 2; up++)
+            [NSApp sendEvent:[NSEvent mouseEventWithType:up ? NSEventTypeLeftMouseUp : NSEventTypeLeftMouseDown location:last modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:win.windowNumber context:nil eventNumber:0 clickCount:n pressure:1]]; }
     else if ([k isEqual:@"drag"]) mouse(NSEventTypeLeftMouseDragged, a, b, 1, 0);
     else if ([k isEqual:@"move"]) mouse(NSEventTypeMouseMoved, a, b, 0, 0);
     else if ([k isEqual:@"up"]) mouse(NSEventTypeLeftMouseUp, a, b, 1, 0);
