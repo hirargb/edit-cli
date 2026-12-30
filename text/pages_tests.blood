@@ -75,3 +75,23 @@ test "the end of a style is looked for only so far" {
 test "a number between angle signs is not a tag" {
     assert words("a <1> b") == "{a <1> b}" && words("a <-> b") == "{a <-> b}" && words("a <i>b</i>") == "{a b}"
 }
+
+test "code in a line loses one blank at each side, but only when it holds more than blanks" {
+    assert words("` a `") == "`{a}" && words("` a`") == "`{ a}" && words("`  `") == "`{  }" && words("` `") == "`{ }"
+}
+
+test "numbers of lists may start with nought, and code may follow a paragraph in a quote" {
+    assert blocks("0. a\n") == "-p a" && blocks("09) a\n") == "-p a" && blocks("0 a\n") == "p 0 a"
+    assert blocks("a\n>     b\n") == "p a | >code 1..2"
+}
+
+test "a big text is cut into as many parts as there are cores" {
+    let s = "12345\n".repeat(1000)
+    let b: [u8] = s
+    for n in [1u64, 2, 7, 16] {
+        let parts = cut(b, n)
+        assert parts.len() == n && parts[0].from == 0 && parts[n - 1].to == s.len()
+        // No part has much more to do than another one.
+        for p in parts { assert p.to - p.from <= s.len() / n + 6 }
+    }
+}

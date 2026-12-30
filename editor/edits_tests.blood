@@ -176,3 +176,17 @@ test "only JSON has a layout, and a right one stays" {
     let _ = c.play("C-z")
     assert all(c) == "[1.0,1e5,12345678901234567890,\"\\u00e9é\"]"
 }
+
+test "a pair closes itself before a blank and before each sign that ends something" {
+    for next in ["", " x", ",x", ";x", ")x", "]x", "}x"] {
+        assert then("a.rs", "f|$next", "(") == "f(|)$next"
+    }
+    for next in ["x", "1", ".x", "(x", "\"x", "+x"] {
+        assert then("a.rs", "f|$next", "(") == "f(|$next"
+    }
+}
+
+test "a table is cut at tabs when its name says so, whatever its first line holds" {
+    assert scene("x.tab", "a,b,c\td").table.cut == '\t' && scene("x.tsv", "a,b,c\td").table.cut == '\t'
+    assert scene("x.csv", "a,b,c\td").table.cut == ','
+}
