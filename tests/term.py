@@ -8,7 +8,7 @@ class Term:
         pid,fd=pty.fork()
         if pid==0:
             if cwd: os.chdir(cwd)
-            e=dict(os.environ,TERM='xterm-256color',COLORTERM='truecolor',**(env or {}))
+            e={**os.environ,'TERM':'xterm-256color','COLORTERM':'truecolor',**(env or {})}
             for k in ('TMUX','STY','TERM_PROGRAM','SSH_CONNECTION'): e.pop(k,None)
             time.sleep(0.05)
             os.execve(cmd[0],cmd,e)

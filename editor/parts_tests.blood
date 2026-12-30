@@ -1,0 +1,102 @@
+namespace edit
+
+/// What is seen of a line: each part in brackets, with a sign for how it looks.
+fn looks(mut a: App, line: u64) -> str {
+    let b = Brush {}
+    let k = a.colours.at(a.doc, line)
+    k.line(a.kind, a.doc.line(line), mut b.spans)
+    a.rows_at(line, mut b.rows)
+    let n = b.rows.len()
+    let out = ""
+    for r in 0..n {
+        if r > 0 { out.push("/") }
+        a.parts(mut b, line, r, n)
+        for p in b.parts {
+            let l = p.look
+            let s = a.doc.line(line)
+            out.push("[${s[p.at..p.end]}")
+            if l.tone > 0 { out.push(":${l.tone}") }
+            if l.picked { out.push(":picked") }
+            if l.hit { out.push(":hit") }
+            if l.head { out.push(":head") }
+            if l.pair { out.push(":pair") }
+            out.push("]")
+        }
+    }
+    out
+}
+
+test "a selection is seen from its start to its end, over lines" {
+    let a = scene("a.txt", "one t^wo\nthree\nfo|ur\nfive")
+    assert looks(mut a, 0) == "[one t][wo:picked]"
+    assert looks(mut a, 1) == "[three:picked]"
+    assert looks(mut a, 2) == "[fo:picked][ur]"
+    assert looks(mut a, 3) == "[five]"
+    // Its line ends count too, so an empty line in it can be shown.
+    assert a.marked(1, 5) == (0, 6) && a.marked(0, 7) == (5, 8) && a.marked(2, 4) == (0, 2) && a.marked(3, 4) == (0, 0)
+}
+
+test "each match of the search is seen, and nothing round it" {
+    let a = scene("a.txt", "|cat dogcat Ca")
+    a.query = "cat"
+    assert looks(mut a, 0) == "[cat:hit][ dog][cat:hit][ Ca]"
+    a.query = "aa"
+    let b = scene("a.txt", "|aaaaa")
+    b.query = "aa"
+    assert looks(mut b, 0) == "[aaaa:hit][a]"
+    // A match that a row of a wrapped line cuts is seen in both.
+    let c = scene("a.txt", "|aaaa bbbb cccc dddd eeee")
+    c.cols = 24
+    c.query = "dddd eeee"
+    assert looks(mut c, 0) == "[aaaa bbbb cccc ][dddd :hit]/[eeee:hit]"
+}
+
+test "the brackets at the cursor, the words of the language and the head of a table" {
+    let a = scene("a.rs", "let x = f(1)|")
+    a.know()
+    assert looks(mut a, 0) == "[let:1][ x = ][f:6][(:pair][1:4][):pair]"
+    let b = scene("a.csv", "|name,n\nab,1")
+    assert looks(mut b, 0).contains("[name:head]") && looks(mut b, 1).contains("[ab]")
+    assert !looks(mut b, 1).contains("head")
+}
+
+test "a long line that runs on shows the part in view" {
+    let a = scene("a.rs", "|abcdefghijklmnopqrstuvwxyz0123456789")
+    a.cols = 30
+    a.left = 5
+    assert a.wide() == 26 && looks(mut a, 0) == "[fghijklmnopqrstuvwxyz01234]"
+}
+
+test "each control sign has a picture" {
+    assert control(0) == "\u{2400}" && control(27) == "\u{241B}" && control(127) == "\u{2421}"
+}
+
+/// Every letter has the colour of the word that it lies in, however close the words stand.
+test "no word loses its colour next to another one" {
+    let a = scene("a.rs", "|let x=f(1,\"s\")+2//no\nfn a(b:u8)->str{\"\"}\nif!x{return 0x1F}")
+    let b = Brush {}
+    for line in 0..a.doc.lines {
+        let k = a.colours.at(a.doc, line)
+        k.line(a.kind, a.doc.line(line), mut b.spans)
+        a.rows_at(line, mut b.rows)
+        a.parts(mut b, line, 0, 1)
+        let told: Vec<u8> = Vec.filled(a.doc.len_of(line), 0)
+        for s in b.spans { for i in s.start..s.end { told[i] = tone_code(s.tone) } }
+        let some = false
+        for p in b.parts { for i in p.at..p.end { assert p.look.tone == told[i]; if told[i] > 0 { some = true } } }
+        assert some
+    }
+}
+
+/// The window places each wide or accented letter by itself, because another font may draw it.
+test "letters outside of ASCII stand alone in the window, and only there" {
+    for (alone, want) in [(true, "ab|é|日|cd"), (false, "abé日cd")] {
+        let a = scene("a.txt", "|abé日cd")
+        let b = Brush { alone }
+        a.rows_at(0, mut b.rows)
+        a.parts(mut b, 0, 0, 1)
+        let out: Vec<str> = []
+        for p in b.parts { out.push(a.doc.line(0)[p.at..p.end].clone()) }
+        std.test.assert_eq("parts", std.text.join(out, "|"), want)
+    }
+}

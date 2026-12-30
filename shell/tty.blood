@@ -1,26 +1,26 @@
 /// The editor in the terminal: draw, wait for keys, act.
 namespace edit
 
-/// Runs the editor until the person leaves it, and gives the status for the shell.
-fn in_terminal(move a: App, move seen: Seen) -> u8 needs {
+/// Opens what was asked for, runs the editor until the person leaves it, and gives the status for the shell.
+fn in_terminal(asked: Asked, ends: Ends) -> u8 needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Signals,
-    terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
+    terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
+    let seen = Seen {}
+    let a = try { opened(asked, mut seen)? } catch { Refused { why } => {
+        wrong("${asked.file} did not open: $why.")
+        return 1
+    } }
     let h = terminal.Host.open()
     if !h.is_tty() {
         let _ = terminal.Host.close(move h)
         wrong("it needs a terminal.")
         return 1
     }
-    // Without this a closed window ends the program before it can keep the unsaved text.
-    let hup: Option<std.sys.SignalWatcher> = try { .Some(std.sys.Signals.open([std.sys.Signal.Hup])?) } catch {
-        std.sys.IoError { .. } => .None
-    }
-    let end = work(mut h, mut a, mut seen)
-    if move hup is .Some(w) { std.sys.Signals.close(move w) ?? () }
+    let end = work(mut h, ends, mut a, mut seen)
     let _ = terminal.Host.close(move h)
     let .Some(kept) = end else { return 0 }
-    wrong("the terminal closed. The unsaved text is in $kept")
+    wrong("it was ended from outside. The unsaved text is in $kept")
     1
 }
 
@@ -29,10 +29,13 @@ fn App.sized(mut a: App, u: terminal.Screen) {
     a.rows = max(2, u.grid.rows)
 }
 
-/// The loop. When the terminal goes away with unsaved text, the text is kept in a file beside
-/// the real one, and its path comes back.
-fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
-    std.sys.Fs, std.sys.Env, std.sys.Process, terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
+fn App.resized(mut a: App, u: terminal.Screen) { a.sized(u); a.top.col = 0; a.follow() }
+
+/// The loop. When the terminal goes away or a signal ends the program, unsaved text is kept in a
+/// file beside the real one, and its path comes back.
+fn work(mut h: terminal.Host, ends: Ends, mut a: App, mut seen: Seen) -> Option<str> needs {
+    std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Signals, terminal.HostSys, terminal.TermWakeCtlSys,
+    std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
     let size = h.size()
     let u = terminal.Screen.from_caps(terminal.caps_from_env(), .Dark, size.ws_col, size.ws_row)
@@ -60,6 +63,17 @@ fn work(mut h: terminal.Host, mut a: App, mut seen: Seen) -> Option<str> needs {
         let due = if more { std.perf.now_ns() + 1 } else { 0 }
         let wait = u.wait_deadline(due)
         h.sync_input_deadline(u.esc_due)
+        match ends.wait(mut h, wait) {
+            .Keys => (),
+            .Ended => return rescue(a),
+            .Sized => {
+                let to = h.size()
+                u.fit(to.ws_col, to.ws_row)
+                a.resized(u)
+                fresh = true
+                continue
+            },
+        }
         let got = h.read(wait, mut buf)
         if got < 0 { return rescue(a) }
         if due != 0 && !more { fresh = true }
@@ -97,7 +111,7 @@ fn App.hear(mut a: App, ev: terminal.Event, u: terminal.Screen, mut paste: Vec<u
             a.paste(std.text.from_utf8_lossy(paste))
             paste.clear()
         },
-        .Resize { .. } => { a.sized(u); a.top.col = 0; a.follow() },
+        .Resize { .. } => a.resized(u),
         .Focus { gained } => if gained { return .Some(.Check) },
         _ => return .None,
     }

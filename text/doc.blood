@@ -28,7 +28,7 @@ pub struct Doc {
     pub group: u64 = 1
     /// Counts up with each change.
     pub rev: u64 = 0
-    /// The revision that is on the disk.
+    /// The state that is on the disk: the number of the last change that it holds.
     pub saved: u64 = 0
     /// How the file ends its lines, and whether it began with a byte order mark.
     pub crlf: bool = false
@@ -75,11 +75,13 @@ pub fn Doc.load(move text: str) -> Doc needs { std.tasks.Tasks } {
     d
 }
 
-/// The text as the editor keeps it: `\n` ends a line, and no byte order mark.
+/// The text as the editor keeps it: `\n` ends a line, and no byte order mark. How the file has both is noted.
 fn Doc.plain(mut d: Doc, move text: str) -> str {
     let s = move text
-    if s.starts_with("\u{FEFF}") { d.bom = true; s = s[3..s.len()].clone() }
-    if all_crlf(s) { d.crlf = true; s = s.replace("\r\n", "\n") }
+    d.bom = s.starts_with("\u{FEFF}")
+    if d.bom { s = s[3..s.len()].clone() }
+    d.crlf = all_crlf(s)
+    if d.crlf { s = s.replace("\r\n", "\n") }
     s
 }
 
@@ -130,7 +132,12 @@ pub fn Doc.len_of(d: Doc, i: u64) -> u64 { d.line(i).len() }
 
 pub fn Doc.end(d: Doc) -> Pos { Pos { line: d.lines - 1, col: d.len_of(d.lines - 1) } }
 
-pub fn Doc.dirty(d: Doc) -> bool { d.rev != d.saved }
+/// The number of the last change that is not taken back, so that undo leads to the state that was saved.
+fn Doc.state(d: Doc) -> u64 { if d.undo.len() == 0 { 0 } else { d.undo[d.undo.len() - 1].id } }
+pub fn Doc.dirty(d: Doc) -> bool { d.state() != d.saved }
+
+/// The text is on the disk as it is now. Typing after it is a change of its own.
+pub fn Doc.kept(mut d: Doc) { d.saved = d.state(); d.group += 1 }
 
 /// The text between two places.
 pub fn Doc.text(d: Doc, a: Pos, b: Pos) -> str {

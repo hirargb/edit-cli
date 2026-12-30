@@ -169,7 +169,11 @@ test "many cores give the same order as one" {
         t.push("$i,group ${x % 97},${if x % 11 == 0 { "" } else { "${x % 5000}" }}\n")
     }
     let d = Doc.new(t)
-    for by in [Sort { field: 2 }, Sort { field: 2, down: true }, Sort { field: 1 }] {
+    // The first column has its order already, so one half of a merge ends long before the other.
+    for by in [
+        Sort { field: 2 }, Sort { field: 2, down: true }, Sort { field: 1 }, Sort { field: 0 },
+        Sort { field: 0, down: true },
+    ] {
         let rows = provide { std.tasks.PoolTasks } { d.arranged(',', .Some(by), "") }
         assert rows.len() == 30000
         let keys = d.keys(Run { from: 0, to: d.chunks.len() }, ',', by.field, "")

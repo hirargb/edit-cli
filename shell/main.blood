@@ -37,8 +37,8 @@ const VERSION: str = "edit 0.5.0\n"
 pub fn main() -> u8 {
     provide {
         std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.ProcSys,
-        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, std.os.Libc, std.os.ExitCleanup,
-        std.tasks.PoolTasks,
+        std.sys.Clock.Live, std.sys.Signals.Live, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc,
+        std.os.ExitCleanup, std.tasks.PoolTasks,
     } { run(std.os.args()) }
 }
 
@@ -46,11 +46,14 @@ fn tell(s: str) -> u8 needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out(s)?; 0 } catch { std.sys.IoError { .. } => 1 }
 }
 
-pub fn wrong(why: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("edit: $why") }
+/// Says what went wrong. The name of a file may hold signs that give orders to a terminal, so those are spelled out.
+pub fn wrong(why: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("edit: ${if terminal.has_term_hazard(why) { terminal.sanitize_visible(why) } else { why }}")
+}
 
 fn run(args: Vec<str>) -> u8 needs {
     std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.ProcSys, std.sys.Signals,
-    terminal.HostSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
+    terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup, std.tasks.Tasks,
 } {
     let asked = try { ask(args, { p => seen_of(p).there })? } catch { Refused { why } => {
         wrong("$why. See `edit --help`.")
@@ -59,12 +62,11 @@ fn run(args: Vec<str>) -> u8 needs {
     if asked.help { return tell(help(on_linux())) }
     if asked.version { return tell(VERSION) }
     if !asked.terminal && !on_linux() { return launch(asked) }
-    let seen = Seen {}
-    let a = try { opened(asked, mut seen)? } catch { Refused { why } => {
-        wrong("${asked.file} did not open: $why.")
-        return 1
-    } }
-    in_terminal(move a, move seen)
+    // Before the file is read: a thread that is there already would still end the program at a signal.
+    let ends = Ends.open()
+    let status = in_terminal(asked, ends)
+    Ends.close(move ends)
+    status
 }
 
 /// Opens the window as a program of its own, so the terminal is free at once and may close. With

@@ -11,11 +11,15 @@ fn save(mut a: App, given: str, sure: bool, mut seen: Seen) needs { std.sys.Fs, 
         }
         else if now != seen { a.mode = .AskDisk; return }
     }
+    if now.there && !may_write(path) {
+        let keys = if a.window { "Cmd Shift S" } else { "Ctrl O" }
+        a.say("Not saved: the file is read-only. $keys saves under another name.", true)
+        return
+    }
     let text = a.doc.whole()
     try { save_file(path, text)? } catch { Refused { why } => { a.say("Not saved: $why.", true); return } }
     seen = seen_of(path)
-    a.doc.saved = a.doc.rev
-    a.doc.group += 1
+    a.doc.kept()
     a.last = .Other
     a.ask_name = false
     if path != a.path { a.renamed(path) }
@@ -37,11 +41,12 @@ fn check(mut a: App, mut seen: Seen) needs { std.sys.Fs, std.sys.Process, std.ta
     let o = try { open_file(a.path)? } catch { Refused { .. } => return }
     seen = o.seen
     let at = a.cur
-    a.set_all(o.text.replace("\r\n", "\n"))
-    a.doc.saved = a.doc.rev
+    a.set_all(a.doc.plain(o.text.clone()))
+    a.ask_name = o.ask_name
+    a.doc.kept()
     a.cur = Pos { line: min(at.line, a.doc.lines - 1), col: 0 }
     a.follow()
-    a.say("Read again: the file had changed on the disk.", false)
+    a.say(if o.note != "" { o.note } else { "Read again: the file had changed on the disk." }, false)
 }
 
 /// Keeps unsaved text beside the file, or in the home folder when that place refuses it. An

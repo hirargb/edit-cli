@@ -100,10 +100,10 @@ fn App.measure(mut a: App) {
 /// Takes the indent that the file has already.
 fn App.learn_indent(mut a: App, lang: str) {
     a.indent = match lang {
-        "json" | "js" | "ts" | "tsx" | "jsx" | "html" | "css" | "yaml" | "yml" | "markdown" | "rb" => 2
-        _ => 4
+        "json" | "js" | "ts" | "tsx" | "jsx" | "yaml" | "yml" | "markdown" => 2
+        _ => match ending(a.path) { "html" | "htm" | "xml" | "svg" | "css" | "scss" | "less" | "rb" => 2, _ => 4 }
     }
-    if lang == "go" || std.text.ascii_lower_str(a.path).ends_with("makefile") { a.tabs = true }
+    if ending(a.path) == "go" || std.text.ascii_lower_str(a.path).ends_with("makefile") { a.tabs = true }
     for i in 0..min(a.doc.lines, 2000) {
         let s = a.doc.line(i)
         if s.len() == 0 { continue }
