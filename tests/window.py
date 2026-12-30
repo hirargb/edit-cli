@@ -283,8 +283,7 @@ def opens_another_file_in_its_own_window(t):
 @test
 def notices_a_change_on_the_disk(t):
     f = t.file("a.txt", "one\n")
-    p = subprocess.Popen(["/bin/sh", "-c", f"sleep 1.6; printf 'two\\n' > '{f}'"])
-    t.go("wait 2600\ntype X\nkey 0 c s\n" + t.shot("changed") + "\nkey 0 - esc\nkey 0 c w\nwait 60\ntype y\nwait 300", f); p.wait()
+    t.go(f"put {f} two\ntype X\nkey 0 c s\n" + t.shot("changed") + "\nkey 0 - esc\nkey 0 c w\nwait 60\ntype y\nwait 300", f)
     same(t.read("a.txt"), "two\n")
 
 @test
