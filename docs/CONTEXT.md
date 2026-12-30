@@ -61,11 +61,14 @@ All of this is from 29 and 30 December 2026.
 
 **Building and measuring**
 
+- The number of tests says little. `tests/faults.py` with seed 1 noticed 72% of the faults before 0.5.0 and 83% after. Some faults change nothing you can see, so 100% isn't the goal: read the list.
+- Code that splits work over cores needs a test that picks the number of parts. A Mac with 8 cores never has an odd one.
 - Two builds at once stop each other with "superseded by a newer owner". Run them one after the other.
 - `blood bench` counts instructions, which stay the same from run to run. Wall time doesn't. It refuses functions that `need` a service.
 - Compare programs in turns and by CPU time.
 - Attach a sampler after the first frame. During the start it stops the program in the loader.
 - macOS redraws a covered window about once a second, so test pictures come from the last frame we drew.
+- The window library counts clicks by the time they reach the window, 400 ms at most. A test sends a triple click with `clicks`, all in one step, or a slow computer splits it.
 - A window in a test takes the keyboard from whoever is typing. `tests/hands.m` keeps it in the background and gives it its own clipboard.
 
 ## Not tested

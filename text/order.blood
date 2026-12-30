@@ -35,7 +35,12 @@ const FEW: u64 = 20000
 
 /// The lines of a table that hold `only`, sorted by a column when `by` names one.
 pub fn Doc.arranged(d: Doc, cut: u8, by: Option<Sort>, only: str) -> Vec<u32> needs { std.tasks.Tasks } {
-    let runs = d.runs(if d.lines < FEW { 1 } else { std.tasks.Tasks.width() })
+    d.arranged_in(if d.lines < FEW { 1 } else { std.tasks.Tasks.width() }, cut, by, only)
+}
+
+/// The same in at most `n` parts, which are put together two by two.
+fn Doc.arranged_in(d: Doc, n: u64, cut: u8, by: Option<Sort>, only: str) -> Vec<u32> needs { std.tasks.Tasks } {
+    let runs = d.runs(n)
     let out: Vec<u32> = []
     let .Some(s) = by else {
         let parts = std.tasks.par_map(runs.view_of(), |r: Run| -> Vec<u32> {

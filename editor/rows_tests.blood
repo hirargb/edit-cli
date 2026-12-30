@@ -205,3 +205,25 @@ test "amounts stand at the right of their column, and a click finds their letter
         assert a.order.by == .Some(Sort { field: 1 }) && a.sign_at() == .Some((4 + GAP + 6, "\u{2191}"))
     }
 }
+
+test "a table is sorted alike in any number of parts, as on a computer with that many cores" {
+    let t = "n,v"
+    let r: u64 = 5
+    for i in 1..14000 { r = (r * 48271 + 11) % 2147483647; t.push("\n$i,${r % 700}") }
+    let d = Doc.new(t)
+    provide { std.tasks.PoolTasks } {
+        for down in [false, true] {
+            let by = Sort { field: 1, down }
+            let one = d.arranged_in(1, ',', .Some(by), "")
+            assert one.len() == 13999
+            // Each row stands after the one before it, and equal ones in the order of the file.
+            for i in 1..one.len() {
+                let x = std.num.parse_u64(d.cell_of(one[i - 1].to_u64(), ',', 1)) ?? 0
+                let y = std.num.parse_u64(d.cell_of(one[i].to_u64(), ',', 1)) ?? 0
+                assert if x == y { one[i - 1] < one[i] } else { (x > y) == down }
+            }
+            for n in 2..14 { assert d.arranged_in(n, ',', .Some(by), "") == one }
+        }
+        for n in 2..14 { assert d.arranged_in(n, ',', .None, "9") == d.arranged_in(1, ',', .None, "9") }
+    }
+}
