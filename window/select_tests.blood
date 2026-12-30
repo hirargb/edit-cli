@@ -55,6 +55,10 @@ test "two clicks take a word and three a line" {
         let w = read_on("one (two) three\n\n```\nlet a = 1\n\tb()\n```\n")
         press(mut w, at_of(w, 0, 0.0, 6.0), 2)
         assert w.page_text() == "two"
+        press(mut w, at_of(w, 0, 0.0, 1.0), 2)
+        assert w.page_text() == "one"
+        press(mut w, at_of(w, 0, 0.0, 14.0), 2)
+        assert w.page_text() == "three"
         press(mut w, at_of(w, 0, 0.0, 6.0), 3)
         assert w.page_text() == "one (two) three"
         let l = w.page.laid[1]
@@ -100,7 +104,7 @@ test "a selection inside a block copies the same words as the whole block" {
 
 test "the selection shows on every piece that is copied, and nowhere else" {
     provide { ui.WindowHost } {
-        let w = read_on("- one **two** three\n\nnext\n")
+        let w = read_on("- first **two** three\n\nnext\n")
         assert w.page.lit(0, 0) is .None
         press(mut w, at_of(w, 0, 0.0, 9.0), 1)
         does(mut w, .Key { code: 'a', mods: CMD })
@@ -113,6 +117,21 @@ test "the selection shows on every piece that is copied, and nowhere else" {
         drag(mut w, at_of(w, 0, 0.0, x + 1.0), at_of(w, 0, 0.0, x + 2.0))
         assert w.page_text() == "w" && w.page.lit(0, 1) == .Some((puts[1].x + LETTER, puts[1].x + 2.0 * LETTER))
         assert w.page.lit(0, 0) is .None && w.page.lit(0, 2) is .None && w.page.lit(1, 0) is .None
+    }
+}
+
+test "each row of a selection starts at its own left edge" {
+    provide { ui.WindowHost } {
+        let w = read_on("```\nlet a = 1\nlet b = 2\n```\n")
+        does(mut w, .Key { code: 'a', mods: CMD })
+        let puts = w.page.laid[0].puts.clone()
+        let rows: u64 = 0
+        for k in 1..puts.len() {
+            if puts[k].y == puts[k - 1].y { continue }
+            assert w.page.lit(0, k) == .Some((puts[k].x, puts[k].x + puts[k].w))
+            rows += 1
+        }
+        assert rows == 1
     }
 }
 
