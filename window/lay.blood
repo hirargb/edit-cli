@@ -101,7 +101,8 @@ fn Laid.sign(mut l: Laid, b: edit.Block, p: Sheet, x: f32, high: f32) needs { ui
     }
     if text == "" { return }
     let left = if boxed { at - (side + wide) / 2.0 } else { at - wide }
-    l.puts.push(Put { x: left, y: l.pad, w: wide, high, size, text, ink: if boxed { WHITE } else { QUIET } })
+    let ink = if boxed { WHITE } else { QUIET }
+    l.puts.push(Put { x: left, y: l.pad, w: wide, high, size, text, ink, join: .Sign })
 }
 
 /// Lines of code on their own ground. A long line goes on in the next row.
@@ -117,12 +118,14 @@ fn Laid.code(mut l: Laid, d: edit.Doc, b: edit.Block, p: Sheet, x: f32, wide: f3
     let spans: Vec<syntax.Span> = []
     let rows: Vec<u64> = []
     for i in b.from..b.to {
-        let s = edit.code_of(d.line(i), b.at).to_owned().replace("\t", "    ")
+        let s = edit.code_of(d.line(i), b.at).to_owned()
         syntax.lex_line(mut lex, s, mut spans)
         edit.rows_of(s, most, mut rows)
         for r in 0..rows.len() {
             let end = if r + 1 < rows.len() { rows[r + 1] } else { s.len() }
-            l.code_row(s, rows[r], end, spans, Put { x: x + edge, y, w: cw, high, size, text: "", face: ui.FACE_MONO })
+            let join = if r == 0 { Join.Line } else { Join.None }
+            let like = Put { x: x + edge, y, w: cw, high, size, text: "", face: ui.FACE_MONO, join }
+            l.code_row(s, rows[r], end, spans, like)
             y += high
         }
     }
@@ -148,16 +151,22 @@ fn lexer(d: edit.Doc, b: edit.Block, head: Option<u64>) -> syntax.Lexer {
 
 /// One row of code, a part for each colour. `like` holds the width of one letter.
 fn Laid.code_row(mut l: Laid, s: str, from: u64, to: u64, spans: Vec<syntax.Span>, like: Put) {
+    if from == to { l.puts.push(Put { w: 0.0, ..like.clone() }) }
     let at = from
     let k: u64 = 0
     while at < to {
         while k < spans.len() && spans[k].end <= at { k += 1 }
         let inside = k < spans.len() && spans[k].start <= at
         let end = edit.min(to, if inside { spans[k].end } else if k < spans.len() { spans[k].start } else { to })
+        // A tab is a piece of its own: it takes room but has no letter.
+        let tab = std.bytes.find_byte(s, at, end, '\t')
+        end = if tab == at { at + 1 } else { tab }
         let col = edit.x_of(s, from, at, edit.Table {})
         let wide = (edit.x_of(s, from, end, edit.Table {}) - col).to_f32() * like.w
         let ink = if inside { edit.tone_code(spans[k].tone) } else { 0 }
-        l.puts.push(Put { x: like.x + col.to_f32() * like.w, w: wide, text: s[at..end].clone(), ink, ..like.clone() })
+        let join = if at == from { like.join } else { Join.None }
+        let text = s[at..end].clone()
+        l.puts.push(Put { x: like.x + col.to_f32() * like.w, w: wide, text, ink, join, ..like.clone() })
         at = end
     }
 }

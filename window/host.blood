@@ -111,8 +111,9 @@ fn Win.act(mut w: Win, act: edit.Act) -> bool needs {
     match act {
         .None => (),
         .Quit => return true,
-        .Copy => if !ui.engine.host_clipboard_write(w.host, w.app.clip) {
-            w.app.say("The clipboard did not take it.", true)
+        .Copy => {
+            if w.page.on { w.app.clip = w.page_text() }
+            if !ui.engine.host_clipboard_write(w.host, w.app.clip) { w.app.say("The clipboard did not take it.", true) }
         },
         .Paste => {
             let t = ui.engine.host_clipboard_read(w.host) ?? w.app.clip.clone()

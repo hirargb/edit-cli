@@ -24,6 +24,8 @@ test "every text of the window is easy to read" {
         for g in [c[0], c[1], c[3], c[11]] { assert contrast(c[4], g) >= 4.5 }
         assert contrast(c[5], c[0]) >= 4.5 && contrast(c[5], c[1]) >= 4.5 && contrast(c[8], c[1]) >= 4.5
         assert contrast(c[9], c[0]) >= 3.0
+        // Quiet words and links of the preview in a selection.
+        assert contrast(c[5], c[6]) >= 3.0 && contrast(c[9], c[6]) >= 3.0
         // The line under a bracket and its partner, and the bracket on its ground.
         assert contrast(c[9], c[11]) >= 3.0
         for k in inks { assert contrast(k, c[11]) >= 3.0 }

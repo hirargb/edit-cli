@@ -23,6 +23,10 @@ pub struct Page {
     pub push: f32 = 0.0
     pub moved: bool = false
     pub slant: bool = false
+    /// Both ends of the selection, and what the pointer did since the page was set out.
+    pub mark: At = At {}
+    pub cur: At = At {}
+    pub ask: Grab = Grab.None
 }
 
 /// The size of the text of the page.
@@ -66,6 +70,7 @@ fn Page.read(mut p: Page, d: edit.Doc) {
     p.blocks = edit.blocks_of(d)
     p.rev = d.rev
     p.laid.clear()
+    p.free()
     if p.top >= p.blocks.len() { p.top = edit.less(p.blocks.len(), 1); p.off = 0.0 }
 }
 
@@ -106,7 +111,7 @@ pub fn Win.settle(mut w: Win) needs { ui.WindowHost } {
     let (_, wide) = w.page_span()
     let sheet = Sheet { host: w.host, wide, size: w.page_size() }
     if w.page.rev != w.app.doc.rev { w.page.read(w.app.doc) }
-    if w.page.sheet != sheet { w.page.sheet = sheet; w.page.laid.clear() }
+    if w.page.sheet != sheet { w.page.sheet = sheet; w.page.laid.clear(); w.page.free() }
     if w.page.laid.len() > KEPT { w.page.laid.clear() }
     let push = w.page.push
     w.page.push = 0.0
@@ -115,6 +120,7 @@ pub fn Win.settle(mut w: Win) needs { ui.WindowHost } {
     let short = room - w.page.reach(w.app.doc, room)
     // The page ends a little below its last block.
     if short > 0.0 { w.page.go(w.app.doc, -short); let _ = w.page.reach(w.app.doc, room) }
+    w.grab()
 }
 
 /// Moves the page by points, over as many blocks as that takes.
