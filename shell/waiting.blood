@@ -1,0 +1,36 @@
+/// Waits for the terminal and for a signal at the same time, so that unsaved text can be kept when
+/// the program is told to end.
+namespace edit
+
+/// The signals that end the program from outside: the terminal has closed, or the computer shuts down.
+struct Ends { bell: terminal.WakeChannel, signals: Option<std.sys.SignalWatcher> }
+
+@derive(Copy, Eq)
+enum Woken { Keys, Sized, Ended }
+
+fn Ends.open() -> Ends needs { std.sys.Signals, terminal.TermWakeCtlSys, std.os.Libc } {
+    let signals: Option<std.sys.SignalWatcher> = try {
+        .Some(std.sys.Signals.open([std.sys.Signal.Hup, std.sys.Signal.Term])?)
+    } catch { std.sys.IoError { .. } => .None }
+    Ends { bell: terminal.WakeChannel.open(), signals }
+}
+
+fn Ends.close(move e: Ends) needs { std.sys.Signals, terminal.TermWakeCtlSys, std.os.Libc } {
+    let Ends { bell, signals } = e
+    terminal.WakeChannel.close(move bell)
+    if move signals is .Some(w) { std.sys.Signals.close(move w) ?? () }
+}
+
+/// Waits until there is something to read, a new size or a signal, or until `due`. A `due` of 0 waits for ever.
+fn Ends.wait(e: Ends, mut h: terminal.Host, due: u64) -> Woken needs {
+    std.sys.Signals, terminal.TermWakeCtlSys, std.os.Libc,
+} {
+    let .Some(w) = e.signals else { return .Keys }
+    let .Some(fd) = std.sys.Signals.poll_fd(w) else { return .Keys }
+    let ns: i64 = if due == 0 { -1 } else { less(due, std.perf.now_ns()).to_i64() }
+    let got = e.bell.wait_host(mut h, fd.raw_fd(), ns)
+    // A wait that failed leaves it to the read, which knows what has become of the terminal.
+    if got < 0 { return .Keys }
+    if got & terminal.WAIT_EXTRA != 0 { return .Ended }
+    if got & terminal.WAIT_RESIZE != 0 { .Sized } else { .Keys }
+}

@@ -1,0 +1,178 @@
+namespace edit
+
+test "Backspace and Delete take one letter, and join lines at their ends" {
+    assert then("a.txt", "a日|b", "back") == "a|b"
+    assert then("a.txt", "a|日b", "del") == "a|b"
+    assert then("a.txt", "a\n|b", "back") == "a|b"
+    assert then("a.txt", "a|\nb", "del") == "a|b"
+    assert then("a.txt", "|a", "back") == "|a"
+    assert then("a.txt", "a|", "del") == "a|"
+    // A letter with its accent, and a family, are one each.
+    assert then("a.txt", "xe\u{301}|", "back") == "x|"
+    assert then("a.txt", "x👨‍👩‍👧|", "back") == "x|"
+}
+
+test "Backspace in the indent takes a whole step" {
+    assert then("a.py", "x\n    y\n        |ab", "back") == "x\n    y\n    |ab"
+    assert then("a.py", "x\n    y\n      |ab", "back") == "x\n    y\n    |ab"
+    assert then("a.py", "x\n    a|b", "back") == "x\n    |b"
+    assert then("a.go", "x\n\t\t|ab", "back") == "x\n\t|ab"
+}
+
+test "by words and to the start of the line" {
+    for keys in ["C-back", "A-back", "C-h"] { assert then("a.txt", "one two|x", keys) == "one |x" }
+    for keys in ["C-del", "A-del"] { assert then("a.txt", "one| two x", keys) == "one| x" }
+    assert then("a.txt", "one two|x", "W-back") == "|x"
+}
+
+test "what is typed, erased or put in takes the place of the selection" {
+    assert then("a.txt", "a^bc|d", "x") == "ax|d"
+    assert then("a.txt", "a|bc^d", "back") == "a|d"
+    assert then("a.txt", "a^b\nc|d", "del") == "a|d"
+    assert then("a.txt", "a^b\nc|d", "enter") == "a\n|d"
+    // One step of undo brings it back.
+    assert then("a.txt", "a^bc|d", "x y C-z") == "abc|d"
+}
+
+test "Return keeps the indent, and only code opens a block" {
+    assert then("a.txt", "  ab|", "enter") == "  ab\n  |"
+    assert then("a.txt", " | ab", "enter") == " \n | ab"
+    assert then("a.txt", "a {|", "enter") == "a {\n|"
+    assert then("a.py", "if x:|", "enter") == "if x:\n    |"
+    assert then("a.go", "\tif x {|", "enter") == "\tif x {\n\t\t|"
+    assert then("a.rs", "f(|)", "enter") == "f(\n    |\n)"
+}
+
+test "Tab goes to the next stop, and with a selection moves the lines" {
+    assert then("a.py", "ab|", "tab") == "ab  |"
+    assert then("a.py", "abcd|", "tab") == "abcd    |"
+    assert then("a.go", "ab|", "tab") == "ab\t|"
+    assert then("a.py", "a^a\nb|b\nc", "tab") == "^    aa\n    bb|\nc"
+    // A line that the selection only touches at its start stays.
+    assert then("a.py", "^a\nb\n|c", "tab") == "^    a\n    b|\nc"
+    assert then("a.py", "x\n    y\n      a|", "S-tab") == "x\n    y\n  a|"
+    assert then("a.py", "  a|", "S-tab") == "a|"
+    assert then("a.py", "a|", "S-tab") == "a|"
+    assert then("a.go", "\t\ta|", "S-tab") == "\ta|"
+}
+
+test "a file keeps the indent that it has" {
+    assert scene("a.py", "a\n  b\n    c").indent == 2
+    assert scene("a.py", "a\n\tb").tabs
+    assert scene("a.go", "").tabs
+    assert scene("Makefile", "").tabs
+    assert !scene("a.go", "a\n    b").tabs
+    // The stars of a long remark stand one further in.
+    assert scene("a.rs", "/*\n * x\n */\n    b").indent == 4
+    for name in ["a.js", "a.html", "a.css", "a.rb", "a.json", "a.yml"] { assert scene(name, "").indent == 2 }
+    assert scene("a.rs", "").indent == 4 && scene("a.py", "").indent == 4
+}
+
+test "a line is copied, cut, doubled and dropped whole" {
+    let a = scene("a.txt", "one\nt|wo\nthree")
+    assert asked(a.play("C-c")) == "copy" && a.clip == "two\n" && picture(a) == "one\nt|wo\nthree"
+    assert asked(a.play("C-x")) == "copy" && a.clip == "two\n" && picture(a) == "one\n|three"
+    assert asked(a.play("C-v")) == "paste"
+    assert then("a.txt", "one\ntwo|", "C-k") == "|one"
+    assert then("a.txt", "on|e", "C-k") == "|"
+    assert then("a.txt", "a\n^b\nc|c\nd", "C-k") == "a\n|d"
+    assert then("a.txt", "a|b\nc", "C-d") == "ab\na|b\nc"
+    assert then("a.txt", "a^a\nb|b\nc", "C-d") == "aa\nbb\naa\nb|b\nc"
+}
+
+test "a selection is copied and cut as it is" {
+    let a = scene("a.txt", "a^b\nc|d")
+    let _ = a.play("C-c")
+    assert a.clip == "b\nc" && picture(a) == "a^b\nc|d"
+    let _ = a.play("C-x")
+    assert a.clip == "b\nc" && picture(a) == "a|d"
+}
+
+test "lines move with the cursor and the selection, and stop at both ends" {
+    assert then("a.txt", "a\nb|\nc", "A-up") == "b|\na\nc"
+    assert then("a.txt", "a\nb|\nc", "A-down") == "a\nc\nb|"
+    assert then("a.txt", "a|\nb", "A-up") == "a|\nb"
+    assert then("a.txt", "a\nb|", "A-down") == "a\nb|"
+    assert then("a.txt", "^a\nb|\nc\nd", "A-down") == "c\n^a\nb|\nd"
+    assert then("a.txt", "a\n^b\nc|", "A-up A-down A-up") == "^b\nc|\na"
+}
+
+test "remarks go on and off" {
+    assert then("a.rs", "  a|\n", "C-/") == "  // a|\n"
+    assert then("a.rs", "  // a|\n", "C-/") == "  a|\n"
+    assert then("a.rs", "  //a|\n", "C-/") == "  a|\n"
+    // When one line has none, all get one more, at the smallest indent.
+    assert then("a.py", "^  # a\n    b\n\n  c|", "C-/") == "^  # # a\n  #   b\n\n  # c|"
+    assert then("a.py", "a|", "C-7") == "# a|"
+    let a = scene("a.json", "|1")
+    let _ = a.play("C-/")
+    assert a.bad && picture(a) == "|1"
+}
+
+test "a paste is text as it is, in one step of undo" {
+    let a = scene("a.rs", "a|b")
+    a.paste("1\r\n(2\r3\0\t4")
+    assert picture(a) == "a1\n(2\n3\t4|b"
+    let _ = a.play("C-z")
+    assert picture(a) == "a|b"
+    a.paste("")
+    assert !a.doc.dirty() || picture(a) == "a|b"
+}
+
+test "undo and redo go step by step, tell when there is nothing, and new typing ends the redo" {
+    let a = scene("a.txt", "|")
+    let _ = a.play("C-z")
+    assert a.note == "Nothing to take back" && !a.doc.dirty()
+    let _ = a.play("a b space c enter d")
+    assert picture(a) == "ab c\nd|"
+    let _ = a.play("C-z C-z")
+    assert picture(a) == "ab c|"
+    let _ = a.play("C-S-z")
+    assert picture(a) == "ab c\n|"
+    let _ = a.play("C-z x C-y")
+    assert picture(a) == "ab cx|" && a.note == "Nothing to do again"
+}
+
+test "a text is as it was on the disk again after all is taken back" {
+    let a = scene("a.txt", "a|")
+    let _ = a.play("b")
+    assert a.doc.dirty()
+    let _ = a.play("C-z")
+    assert !a.doc.dirty()
+    let _ = a.play("C-y")
+    assert a.doc.dirty()
+    // What is on the disk may lie ahead as well.
+    a.doc.kept()
+    let _ = a.play("C-z")
+    assert a.doc.dirty()
+    let _ = a.play("C-y")
+    assert !a.doc.dirty()
+}
+
+test "a new text of the same document has line ends of its own" {
+    assert !Doc.new("a\nb").bom && !Doc.new("a\nb").crlf
+    let d = Doc.new("\u{FEFF}a\r\nb")
+    assert d.bom && d.crlf
+    let t = d.plain("a\nb")
+    assert t == "a\nb" && !d.bom && !d.crlf
+    let u = d.plain("\u{FEFF}a\r\nb\r\n")
+    assert u == "a\nb\n" && d.bom && d.crlf
+    // Only some lines end with it, so each one keeps what it has.
+    let v = d.plain("a\r\nb\n")
+    assert v == "a\r\nb\n" && !d.crlf
+}
+
+test "only JSON has a layout, and a right one stays" {
+    let a = scene("a.txt", "|{}")
+    let _ = a.play("C-j")
+    assert a.bad && !a.doc.dirty()
+    let b = scene("a.json", "|{\n  \"a\": 1\n}\n")
+    let _ = b.play("C-j")
+    assert b.note == "The layout is right already." && !b.doc.dirty()
+    // Numbers and letters stay as they are written, and one step takes the layout back.
+    let c = scene("a.json", "|[1.0,1e5,12345678901234567890,\"\\u00e9é\"]")
+    let _ = c.play("C-j")
+    assert all(c) == "[\n  1.0,\n  1e5,\n  12345678901234567890,\n  \"\\u00e9é\"\n]"
+    let _ = c.play("C-z")
+    assert all(c) == "[1.0,1e5,12345678901234567890,\"\\u00e9é\"]"
+}

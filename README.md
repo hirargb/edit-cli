@@ -163,7 +163,11 @@ It's early. Here's what's missing, and what may surprise you:
 - **Finder tags and hard links** are lost when you save, because `edit` writes a new file and swaps it in.
 - **There's no Apple signature.** macOS warns you if you download `edit` with a browser. The commands above don't trigger that.
 
-Your work is safer than it sounds: if a file changed on disk while you had it open, `edit` asks before it saves over it. If your terminal closes, unsaved text lands in a file next to the original.
+Your work is safer than it sounds:
+
+- If a file changed on disk while you had it open, `edit` asks before it saves over it.
+- If your terminal closes or something ends `edit -t`, unsaved text lands in a file next to the original.
+- A read-only file stays as it is. You save your changes under another name.
 
 ## Build from source
 

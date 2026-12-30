@@ -54,7 +54,7 @@ fn App.tab(mut a: App, back: bool) {
 }
 
 fn App.toggle_comment(mut a: App) {
-    if a.comment == "" { a.say("This kind of file has no line comments.", true); return }
+    if a.comment == "" { a.say("No sign for a line comment is known for this kind of file.", true); return }
     let c = a.comment.clone()
     let (x, y) = a.lines_of()
     let all = true

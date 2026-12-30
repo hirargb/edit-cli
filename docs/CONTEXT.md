@@ -15,6 +15,7 @@ All of this is from 29 and 30 December 2026.
 - A public repository at `hirargb/edit-cli` with CI, no force pushes to `main`, releases and a Homebrew package. The license is MIT.
 - Linux builds for x64 and arm64.
 - Documents in short, plain English that tell the reader what to do.
+- More tests before 0.5.0 goes out, and ready Linux downloads so nobody has to build it.
 
 ## Rules
 
@@ -32,6 +33,9 @@ All of this is from 29 and 30 December 2026.
 - **The one lint exception** is `large_copy_struct` for `Ink`. It's 72 bytes, the limit is 64, and it's copied on purpose.
 - **CI has one Mac job.** Macs on GitHub are scarce, and a job that gets none within 15 minutes is dropped. Start it again when that happens.
 - **CI uses no cache and no machine of our own,** because the repository takes pull requests from anyone.
+- **A comment key without a known sign does nothing.** A wrong sign breaks the file, and Blood's color library doesn't know every language, so `comment_of` goes by the file ending.
+- **The signals are watched before the file is read.** On Linux a thread that already runs would still end the program and lose the text.
+- **A read-only file is refused,** even though swapping in a new file would work.
 - **Homebrew reads the formula from this repository.** A separate tap would need a token that can write to it.
 - **0.4.0 was built and published from a Mac by hand,** because GitHub had no free Mac. Its tag wasn't on `main` yet, so its release run is red. Later versions go through `tools/release.sh`.
 

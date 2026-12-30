@@ -15,9 +15,19 @@ tools/check.sh    # lint, line and file length, code tests. A few seconds
 tools/test.sh     # the same, plus the terminal and window tests. Mac only
 ```
 
-On Linux, run the code tests with `blood test ./text ./editor ./shell` and the terminal tests with `python3 -I tests/real.py out/edit`.
+On Linux, run the code tests with `blood test ./text ./editor ./shell` and the terminal tests with `python3 -I tests/real.py out/edit` and `python3 -I tests/hard.py out/edit`.
 
 The window tests open real windows behind your other ones and use their own clipboard, so you can keep working.
+
+| Where | What it covers |
+| --- | --- |
+| `*_tests.blood`, next to the code | Every key, the search bar, tables, Markdown, colors, undo |
+| `tests/real.py` | The program in a terminal, the way you'd use it |
+| `tests/hard.py` | Odd files, changes by other programs, signals, missing rights, text that tries to control the terminal |
+| `tests/window.py` | The window, with real key and mouse events |
+| `tests/faults.py` | The tests themselves |
+
+`tests/faults.py` puts one small fault at a time into a copy of the code and checks that a test fails. It prints the faults nobody noticed, which tells you where a test is missing. `python3 -I tests/faults.py 30 7 editor/` tries 30 faults in `editor/`, picked by seed 7.
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the code is laid out.
 

@@ -51,6 +51,10 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tests/real.py out/edit
 
+      - name: Hard cases
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: python3 -I tests/hard.py out/edit
+
       - name: Window tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: python3 -I tests/window.py out/edit
@@ -110,6 +114,9 @@ jobs:
 
       - name: Terminal tests
         run: python3 -I tests/real.py out/edit
+
+      - name: Hard cases
+        run: python3 -I tests/hard.py out/edit
 
       - name: Pack
         run: tools/pack.sh

@@ -1,0 +1,86 @@
+/// For the tests: a text as a picture, with `|` for the cursor and `^` for the other end of a
+/// selection, and keys by their names: `C-` is Ctrl, `W-` is Cmd, `S-` is Shift and `A-` is Alt.
+namespace edit
+
+fn scene(name: str, s: str) -> App {
+    let a = App.new(s.replace("|", "").replace("^", ""), name, name)
+    a.cur = spot_of(s, '|') ?? Pos {}
+    a.mark = spot_of(s, '^')
+    a
+}
+
+fn spot_of(s: str, sign: u8) -> Option<Pos> {
+    let line: u64 = 0
+    let col: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == sign { return .Some(Pos { line, col }) }
+        if b == '\n' { line += 1; col = 0 } else if b != '|' && b != '^' { col += 1 }
+    }
+    .None
+}
+
+fn picture(a: App) -> str {
+    let out = ""
+    let far = a.range() is .Some(_)
+    for i in 0..a.doc.lines {
+        if i > 0 { out.push("\n") }
+        let s = a.doc.line(i)
+        for k in 0..s.len() + 1 {
+            let here = Pos { line: i, col: k }
+            if a.cur == here { out.push("|") }
+            if far && a.mark == .Some(here) { out.push("^") }
+            if k < s.len() && s.is_char_boundary(k) { out.push(s[k..after_char(s, k)]) }
+        }
+    }
+    out
+}
+
+fn after_char(s: str, k: u64) -> u64 {
+    let i = k + 1
+    while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+    i
+}
+
+fn number_of(name: str) -> u32 {
+    match name {
+        "left" => KEY_LEFT, "right" => KEY_RIGHT, "up" => KEY_UP, "down" => KEY_DOWN,
+        "home" => KEY_HOME, "end" => KEY_END, "pgup" => KEY_PAGE_UP, "pgdn" => KEY_PAGE_DOWN,
+        "enter" => KEY_ENTER, "tab" => KEY_TAB, "back" => KEY_BACKSPACE, "del" => KEY_DELETE,
+        "esc" => KEY_ESCAPE, "f1" => KEY_F1, "space" => 32,
+        _ => name.byte(0).to_u32(),
+    }
+}
+
+/// Presses keys and gives what the last one asked for.
+fn App.play(mut a: App, keys: str) -> Act {
+    let act = Act.None
+    for word in keys.split(" ") {
+        let w: str = word.clone()
+        let mods: u8 = 0
+        while w.len() > 2 && w.byte(1) == '-' {
+            mods |= match w.byte(0) {
+                'C' => terminal.MOD_CTRL, 'W' => terminal.MOD_SUPER, 'S' => terminal.MOD_SHIFT, _ => terminal.MOD_ALT,
+            }
+            w = w[2..w.len()].clone()
+        }
+        act = a.key(number_of(w), mods)
+    }
+    act
+}
+
+/// The picture after some keys.
+fn then(name: str, before: str, keys: str) -> str {
+    let a = scene(name, before)
+    let _ = a.play(keys)
+    picture(a)
+}
+
+/// What the editor asks for from outside, in short.
+fn asked(act: Act) -> str {
+    match act {
+        .None => "", .Quit => "quit", .Copy => "copy", .Paste => "paste", .Check => "check",
+        .Save { path, sure } => "save $path${if sure { " surely" } else { "" }}",
+        .Open { path } => "open $path",
+    }
+}

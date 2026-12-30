@@ -78,3 +78,36 @@ test "a guess far down gives way once the text above is read" {
     while c.fill(d, 8000) {}
     assert c.at(d, 8000).lex.state() is .BlockComment { .. }
 }
+
+test "each language has its own sign for a comment, and none where a wrong one would do harm" {
+    let cases: Vec<(str, str)> = [
+        ("//", "rs js ts tsx jsx c h m cpp java cs swift kt blood go php dart zig scala proto scss jsonc"),
+        ("#", "py sh zsh toml yaml yml ini env rb pl r ex nix cmake tf graphql ps1 fish"),
+        ("--", "sql lua hs"), (";", "el lisp clj asm"), ("%", "tex erl"),
+        ("", "html xml svg css diff txt md csv json odd"),
+    ]
+    for (sign, endings) in cases {
+        for e in endings.split(" ") {
+            let (k, _) = kind_of("a.$e")
+            std.test.assert_eq("a.$e", comment_of("/x.y/a.$e", k), sign)
+        }
+    }
+    let (k, _) = kind_of("Makefile")
+    assert comment_of("/x/Makefile", k) == "#"
+    assert ending("a.b.TXT") == "txt" && ending("README") == "" && ending(".zshrc") == "zshrc"
+}
+
+fn md(s: str) -> str { tones(.Markdown, "", [s.clone()]).replace("Tone.", "") }
+
+test "lists, headings and signs of Markdown" {
+    assert md("- a") == "-:Operator / " && md("* a") == "*:Operator / " && md("-a") == "/ " && md("-") == "/ "
+    assert md("1. a") == "1.:Operator / " && md("12) a") == "12):Operator / "
+    assert md("1.5 a") == "/ " && md("1 a") == "/ " && md("1.") == "/ " && md("12") == "/ "
+    assert md("###### a") == "###### a:Keyword / " && md("####### a") == "/ "
+    assert md("#a") == "/ " && md("#") == "#:Keyword / "
+    assert md("> a") == "> a:Comment / "
+    assert md("a *b* c") == "*b*:Constant / " && md("a **b** c") == "**b**:Constant / " && md("a * b * c") == "/ "
+    assert md("a_b_c") == "/ " && md("a _b_ c") == "_b_:Constant / "
+    assert md("a `b*` c") == "`b*`:StringLit / " && md("\\*a*") == "/ " && md("a `b") == "/ "
+    assert md("[a](b) c") == "[a]:Function (b):Comment / " && md("[a] (b)") == "/ " && md("[a](b") == "/ "
+}

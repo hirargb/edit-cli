@@ -68,6 +68,18 @@ def keys_right_after_a_question_count(t):
     same(t.read("a.txt"), "ABCone\n")
 
 @test
+def closes_at_once_when_all_is_taken_back(t):
+    f = t.file("a.txt", "one\n")
+    r = t.go("type AB\nkey 0 c z\nwait 60\ntitle\nkey 0 c w\nwait 300", f)
+    same(t.read("a.txt"), "one\n"); same(str(r.returncode), "0"); assert "title a.txt\n" in r.stdout, r.stdout
+
+@test
+def a_read_only_file_goes_under_another_name(t):
+    f = t.file("a.txt", "one\n"); os.chmod(f, 0o444); b = os.path.join(t.dir, "b.txt")
+    t.go(f"type X\nkey 0 c s\n{t.shot('refused')}\nkey 0 cs s\nkey 0 c a\ntype {b}\nkey 0 - enter\nwait 100\nkey 0 c w\nwait 300", f)
+    same(t.read("a.txt"), "one\n"); same(t.read("b.txt"), "Xone\n")
+
+@test
 def close_without_a_save(t):
     f = t.file("a.txt", "one\n")
     r = t.go("type A\nclose\nwait 80\ntype y\nwait 300", f)

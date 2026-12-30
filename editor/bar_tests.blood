@@ -1,0 +1,193 @@
+namespace edit
+
+test "a search finds small and capital letters alike, and a capital one only itself" {
+    let a = scene("a.txt", "|Cat cat CAT")
+    let _ = a.play("C-f c a t")
+    assert a.note == "Match 1 of 3" && picture(a) == "^Cat| cat CAT"
+    let _ = a.play("C-u C a t")
+    assert a.note == "Match 1 of 1"
+}
+
+test "the next and the last match, with every key for them" {
+    for keys in ["enter", "down", "C-n", "C-f", "C-g"] {
+        let a = scene("a.txt", "|x x x")
+        let _ = a.play("C-f x $keys")
+        assert a.note == "Match 2 of 3" && picture(a) == "x ^x| x"
+    }
+    for keys in ["S-enter", "up", "C-p"] {
+        let a = scene("a.txt", "|x x x")
+        let _ = a.play("C-f x $keys")
+        assert a.note == "Match 3 of 3, round the end" && picture(a) == "x x ^x|"
+    }
+    // The search goes on after the bar has closed.
+    let a = scene("a.txt", "|x x x")
+    let _ = a.play("C-f x esc C-n")
+    assert a.mode is .Edit && a.note == "Match 2 of 3"
+    let _ = a.play("C-p C-p")
+    assert a.note == "Match 3 of 3, round the end"
+}
+
+test "a search begins with what is selected, and without a match the cursor goes back" {
+    let a = scene("a.txt", "one ^two| one two")
+    let _ = a.play("C-f")
+    assert a.input == "two" && a.note == "Match 1 of 2"
+    let b = scene("a.txt", "one t|wo")
+    let _ = b.play("C-f o n e x")
+    assert picture(b) == "one t|wo" && b.note == "No match"
+    let c = scene("a.txt", "one t|wo")
+    let _ = c.play("C-f w o back back")
+    assert picture(c) == "one t|wo"
+}
+
+test "the text in the bar is changed like any other" {
+    let a = scene("a.txt", "|")
+    let _ = a.play("C-f a b c left left x")
+    assert a.input == "axbc" && a.at == 2
+    let _ = a.play("del")
+    assert a.input == "axc"
+    let _ = a.play("back home y end z")
+    assert a.input == "yacz"
+    let _ = a.play("C-left right W-back")
+    assert a.input == "acz" && a.at == 0
+    let _ = a.play("C-a q")
+    assert a.input == "q"
+    let _ = a.play("C-a back")
+    assert a.input == "" && a.at == 0
+    let _ = a.play("back del left right")
+    assert a.input == "" && a.mode is .Find
+    a.paste("one\ntwo")
+    assert a.input == "one"
+    assert asked(a.play("C-v")) == "paste" && a.mode is .Find
+    let _ = a.play("C-c")
+    assert a.mode is .Edit && all(a) == ""
+}
+
+test "a line is found by its number, and a wrong number does no harm" {
+    let t = "|a\nb\nc\nd"
+    let far = "9${" 9".repeat(30)}"
+    let cases: Vec<(str, u64)> = [("3", 2), ("9 9", 3), ("0", 0), ("x", 0), ("2 x", 1), (move far, 3)]
+    for (keys, want) in cases {
+        for open in ["C-l", "C-g"] {
+            let a = scene("a.txt", t)
+            let _ = a.play("$open $keys enter")
+            assert a.cur == Pos { line: want, col: 0 } && a.mode is .Edit
+        }
+    }
+    assert then("a.txt", t, "C-l enter") == t
+    assert then("a.txt", t, "C-l 3 esc") == t
+}
+
+test "replace: nothing to look for, no match, and nothing to put in" {
+    assert then("a.txt", "|cat cat", "C-r enter x") == "x|cat cat"
+    let a = scene("a.txt", "|cat")
+    let _ = a.play("C-r d enter x enter")
+    assert a.note == "No match" && !a.doc.dirty()
+    let b = scene("a.txt", "|a.b.c")
+    let _ = b.play("C-r . enter enter")
+    assert all(b) == "abc" && b.note == "2 replaced. Ctrl Z takes it back."
+    // The new text may hold the old one.
+    let c = scene("a.txt", "|aa")
+    let _ = c.play("C-r a enter a a enter")
+    assert all(c) == "aaaa"
+}
+
+test "a save asks for a name only when there is none or another one is wanted" {
+    let a = scene("a.txt", "|x")
+    assert asked(a.play("C-s")) == "save a.txt"
+    assert asked(a.play("C-S-s")) == "" && a.mode is .Name && a.input == "a.txt"
+    assert asked(a.play("C-a b space enter")) == "save b"
+    let b = scene("", "|x")
+    assert asked(b.play("C-s")) == "" && b.mode is .Name
+    assert asked(b.play("enter")) == "" && b.mode is .Edit
+    let c = scene("a.txt", "|x")
+    c.ask_name = true
+    assert asked(c.play("C-s")) == "" && c.mode is .Name && c.input == "a.txt"
+    let d = scene("a.txt", "|x")
+    assert asked(d.play("C-o")) == "" && d.mode is .Name
+}
+
+test "it leaves at once without a change, and asks with one" {
+    for keys in ["C-q", "C-w"] {
+        let a = scene("a.txt", "|x")
+        assert asked(a.play(keys)) == "quit"
+        assert asked(a.play("y $keys")) == "" && a.mode is .AskQuit
+        // Any other key waits for a true answer.
+        assert asked(a.play("x space")) == "" && a.mode is .AskQuit
+        assert asked(a.play("n")) == "" && a.mode is .Edit && all(a) == "yx"
+        assert asked(a.play("$keys esc")) == "" && a.mode is .Edit
+        assert asked(a.play("$keys s")) == "save a.txt" && a.mode is .Edit
+        assert asked(a.play("$keys enter")) == "save a.txt"
+        assert asked(a.play("$keys Y")) == "quit"
+    }
+    let b = scene("", "|")
+    assert asked(b.play("x C-q s")) == "" && b.mode is .Name
+}
+
+test "a file that others changed is written only after a yes" {
+    let a = scene("a.txt", "|x")
+    a.mode = .AskDisk
+    assert asked(a.play("n")) == "" && a.mode is .Edit
+    a.mode = .AskDisk
+    assert asked(a.play("enter s")) == "" && a.mode is .AskDisk
+    assert asked(a.play("y")) == "save a.txt surely"
+    a.mode = .AskExists
+    a.input = "b.txt"
+    assert asked(a.play("y")) == "save b.txt surely"
+}
+
+test "the window asks for a file from the folder of this one" {
+    let a = scene("/x/a.txt", "|")
+    a.window = true
+    let _ = a.play("W-o")
+    assert a.mode is .Open && a.input == "/x/"
+    assert asked(a.play("enter")) == "" && a.mode is .Edit
+    assert asked(a.play("W-o b enter")) == "open /x/b"
+    let b = scene("", "|")
+    b.window = true
+    let _ = b.play("W-o")
+    assert b.input == "~/"
+}
+
+test "the keys sheet closes with any key, and that key does nothing else" {
+    let a = scene("a.txt", "|x")
+    let _ = a.play("f1")
+    assert a.mode is .Help
+    let _ = a.play("y")
+    assert a.mode is .Edit && all(a) == "x"
+}
+
+test "keys without a meaning change nothing" {
+    for keys in ["C-\\", "C-0", "A-q", "A-z", "C-S-m"] { assert then("a.txt", "a|b", keys) == "a|b" }
+}
+
+test "long lines wrap and run on by a key" {
+    let a = scene("a.txt", "|x")
+    let _ = a.play("C-e")
+    assert !a.wrap && a.note == "Long lines run on."
+    let _ = a.play("C-e")
+    assert a.wrap && !scene("a.rs", "").wrap && scene("a.md", "").wrap
+}
+
+test "only a table is sorted, filtered or shown as one" {
+    let a = scene("a.txt", "|b\na")
+    for keys in ["C-t", "C-i", "A-s", "C-u"] {
+        let _ = a.play(keys)
+        assert a.bad && a.mode is .Edit && picture(a) == "|b\na"
+        a.bad = false
+    }
+    let b = scene("a.csv", "|n,m\n1,2")
+    let _ = b.play("C-t")
+    assert b.table.cut == 0
+    let _ = b.play("C-t")
+    assert b.table.cut == ','
+}
+
+test "Tab goes through the cells and stays in the last one" {
+    assert then("a.csv", "|a,b\nc,d", "tab") == "a,^b|\nc,d"
+    assert then("a.csv", "a,^b|\nc,d", "tab") == "a,b\n^c|,d"
+    assert then("a.csv", "a,b\nc,^d|", "tab") == "a,b\nc,^d|"
+    assert then("a.csv", "a,b\n^c|,d", "S-tab") == "a,^b|\nc,d"
+    assert then("a.csv", "^a|,b", "S-tab") == "^a|,b"
+    // A comma in quotes ends no cell.
+    assert then("a.csv", "|\"x,y\",b", "tab") == "\"x,y\",^b|"
+}

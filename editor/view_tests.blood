@@ -1,0 +1,105 @@
+namespace edit
+
+fn lines_to(n: u64) -> str {
+    let t = "|"
+    for i in 0..n { t.push(if i + 1 < n { "$i\n" } else { "$i" }) }
+    t
+}
+
+test "the numbers of the lines have the room that the last one needs" {
+    for (n, wide) in [(1u64, 4u64), (9, 4), (99, 4), (100, 5), (999, 5), (1000, 6), (10000, 7)] {
+        let a = scene("a.txt", lines_to(n))
+        assert a.doc.lines == n && a.gutter() == wide && a.wide() == 80 - wide
+    }
+    // A very narrow terminal has none.
+    let a = scene("a.txt", lines_to(100))
+    a.cols = 24
+    assert a.gutter() == 5
+    a.cols = 23
+    assert a.gutter() == 0 && a.wide() == 23
+}
+
+test "how many lines are told of: an empty one after the last line end does not count" {
+    assert scene("a.txt", "").lines_told() == 1 && scene("a.txt", "a").lines_told() == 1
+    assert scene("a.txt", "a\n").lines_told() == 1 && scene("a.txt", "a\nb").lines_told() == 2
+    assert scene("a.txt", "\n\n").lines_told() == 2
+}
+
+/// Rows up and down agree with a list of all rows.
+test "the view goes over wrapped rows one by one" {
+    let a = scene("a.txt", "|aaa bbb ccc\n\nddd\neee fff ggg hhh\nx")
+    a.cols = 24
+    a.cols = a.gutter() + 20
+    a.rows = 4
+    a.doc = Doc.new("${"word ".repeat(9)}\n\nddd\n${"long ".repeat(13)}\nx")
+    let all: Vec<Pos> = []
+    let r: Vec<u64> = []
+    for line in 0..a.doc.lines {
+        a.rows_at(line, mut r)
+        for k in 0..r.len() { all.push(Pos { line, col: k }) }
+    }
+    assert all.len() > a.doc.lines + 3
+    for i in 0..all.len() {
+        for n in 0..all.len() + 2 {
+            assert a.up_from(all[i], n) == all[less(i, n)]
+            assert a.down_from(all[i], n) == all[min(i + n, all.len() - 1)]
+        }
+    }
+}
+
+test "the view goes over lines that run on, and over the rows of a table below its head" {
+    let a = scene("a.rs", lines_to(50))
+    assert a.up_from(Pos { line: 20, col: 0 }, 6) == Pos { line: 14, col: 0 }
+    assert a.up_from(Pos { line: 3, col: 0 }, 6) == Pos {} && a.down_from(Pos { line: 48, col: 0 }, 6).line == 49
+    let t = scene("a.csv", "|a,b${"\n1,2".repeat(50)}")
+    // The head stands still, so the first row that scrolls is line 1.
+    assert t.up_from(Pos { line: 3, col: 0 }, 6).line == 1 && t.up_from(Pos { line: 30, col: 0 }, 6).line == 24
+    assert t.down_from(Pos { line: 1, col: 0 }, 6).line == 7 && t.down_from(Pos { line: 48, col: 0 }, 9).line == 50
+    let _ = t.play("C-end")
+    // A far jump puts the last row in the middle.
+    assert t.high() == 22 && t.top.line == 39
+    let _ = t.play("C-home")
+    assert t.top.line == 1 && t.place(t.gutter(), 0).line == 0 && t.place(t.gutter(), 1).line == 1
+}
+
+test "a step moves the view by a row, and a far jump puts the line in the middle" {
+    let a = scene("a.rs", lines_to(500))
+    a.rows = 21
+    a.cur = Pos { line: 19, col: 0 }
+    a.follow()
+    assert a.top.line == 0
+    let _ = a.play("down")
+    assert a.cur.line == 20 && a.top.line == 1
+    let _ = a.play("C-l 3 0 0 enter")
+    assert a.cur.line == 299 && a.top.line == 289
+    // Upwards the line is the first one that is seen.
+    let _ = a.play("C-l 1 0 0 enter")
+    assert a.top.line == 99
+}
+
+test "the sign of the sorted column stands after its name" {
+    let a = scene("a.csv", "|name,n\nbob,2\nal,1")
+    provide { std.tasks.PoolTasks } {
+        assert a.sign_at() is .None
+        a.sort_by(1); a.arrange()
+        assert a.sign_at() == .Some((4 + GAP + 1, "\u{2191}")) && a.order.rows == [2, 1]
+        a.sort_by(1); a.arrange()
+        assert a.sign_at() is .Some(s) && s.1 == "\u{2193}" && a.order.rows == [1, 2]
+        a.sort_by(0); a.arrange()
+        assert a.sign_at() == .Some((4, "\u{2191}")) && a.order.rows == [2, 1]
+        assert a.row_at(2) == 1 && a.line_at(1) == 2 && a.line_at(0) == 0
+    }
+}
+
+test "keys that a terminal has beside the letters are never typed" {
+    for code in [0u32, 1, 31, 57344, 57399, 63743] {
+        let a = scene("a.txt", "|x")
+        let _ = a.key(code, 0)
+        assert picture(a) == "|x"
+    }
+    for code in [32u32, 126, 57343, 63744, 0x1F44D] {
+        let a = scene("a.txt", "|x")
+        let _ = a.key(code, 0)
+        assert a.doc.dirty()
+    }
+}

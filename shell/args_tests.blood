@@ -15,7 +15,8 @@ test "the command takes a file, a line and its options in any order" {
     assert asks([]) == "+0"
     assert asks(["a.txt"]) == "a.txt+0"
     assert asks(["-t", "+12", "a.txt", "--wait"]) == "a.txt+12 wait terminal"
-    assert asks(["a.txt:12"]) == "a.txt+12"
+    assert asks(["a.txt:12"]) == "a.txt+12" && asks(["a.txt:123456789"]) == "a.txt+123456789"
+    assert asks(["a.txt:"]) == "a.txt:+0" && asks(["a.txt:1x"]) == "a.txt:1x+0"
     // A file with that whole name wins over a line.
     assert asks(["a:7"]) == "a:7+0"
     assert asks(["a.txt", "-h"]) == "a.txt+0 help" && asks(["--help"]) == "+0 help"

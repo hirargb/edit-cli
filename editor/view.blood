@@ -75,7 +75,9 @@ pub fn App.follow(mut a: App) {
     let at = Pos { line: a.row_at(a.cur.line), col: row_of(r, a.cur.col) }
     if a.top.line >= a.shown() { a.top = Pos { line: a.shown() - 1, col: 0 } }
     if a.top.line < a.head() { a.top = Pos { line: a.head(), col: 0 } }
-    if at.line >= a.head() {
+    // The names of the columns are always seen, and below them the rows start at the first one.
+    if at.line < a.head() { a.top = Pos { line: a.head(), col: 0 } }
+    else {
         if at.before(a.top) { a.top = at }
         else {
             let high = a.high()

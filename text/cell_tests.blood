@@ -1,0 +1,62 @@
+namespace edit
+
+fn cell(s: str, k: u64) -> str {
+    let (x, y) = field_span(s, 0, s.len(), ',', k)
+    s[x..y]
+}
+
+test "a cell is found by its number, and quotes hold commas" {
+    let s = "a,\"b,\"\"c\"\"\",,d"
+    assert cell(s, 0) == "a" && cell(s, 1) == "\"b,\"\"c\"\"\"" && cell(s, 2) == "" && cell(s, 3) == "d"
+    // A line with fewer cells gives empty ones.
+    assert cell(s, 4) == "" && cell("", 0) == "" && cell("", 1) == ""
+    // The span lies in the line that is asked for, not in the whole text.
+    let (x, y) = field_span("1,2\n3,4", 4, 7, ',', 1)
+    assert x == 6 && y == 7
+}
+
+fn amount_in(s: str) -> Option<f64> { number_in(s, 0, s.len()) }
+
+test "what is a number and what is not" {
+    let good: Vec<(str, f64)> = [
+        ("0", 0.0), ("12", 12.0), ("-3.5", -3.5), ("+4", 4.0), (".5", 0.5), ("5.", 5.0), ("1,200", 1200.0),
+        ("1,234,567.25", 1234567.25), ("4%", 4.0), ("-0", 0.0), ("007", 7.0),
+        ("123456789012345678", 123456789012345678.0),
+    ]
+    for (s, want) in good { assert amount_in(s) == .Some(want) }
+    for s in [
+        "", "-", "+", ".", "%", "1.2.3", "1-2", "--1", "1%2", "%1", "12 3", "1e5", "0x10", "a1", "1a", ",123",
+        "1,2", "2026-12-30", "1234567890123456789",
+    ] { assert amount_in(s) is .None }
+}
+
+/// The order of two cells: `<`, `=` or `>`.
+fn sign_of(a: str, b: str) -> str {
+    let d = Doc.new("n\n$a\n$b\n")
+    let k = d.keys(Run { from: 0, to: d.chunks.len() }, '\t', 0, "")
+    let x = k[0]
+    let y = k[1]
+    // Two equal cells keep the order of their lines, so that is taken out here.
+    y.line = x.line
+    match d.order_of(Sort { field: 0 }, x, y) { .Less => "<", .Equal => "=", .Greater => ">" }
+}
+
+test "numbers by their size, words by their letters, and the empty ones last" {
+    let up: Vec<str> = [
+        "-1,000", "-2.5", "-2", "-0.5", "0", "0.25", "3", "20", "1,000", "Ab", "abc", "ABD", "b",
+        "same start of a word 1", "same start of a word 2", "same start of a word 20", "é", "",
+    ]
+    for i in 0..up.len() {
+        for j in 0..up.len() {
+            if up[i] == "" && up[j] == "" { continue }
+            let want = if i < j { "<" } else if i > j { ">" } else { "=" }
+            std.test.assert_eq("${up[i]} and ${up[j]}", sign_of(up[i], up[j]), want)
+        }
+    }
+    assert sign_of("\"b\"", "b") == "=" && sign_of(" b ", "B") == "=" && sign_of("\"7\"", "7.0") == "="
+}
+
+test "the sign of a table is the one that its first line has most of" {
+    assert sniff("a\tb\tc,d") == '\t' && sniff("a|b|c") == '|' && sniff("") == ','
+    assert sniff("a,b;c") == ','
+}

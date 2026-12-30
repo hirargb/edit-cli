@@ -10,6 +10,8 @@ pub struct Change {
     pub now: Pos
     /// Changes of one group are undone together.
     pub group: u64
+    /// Its number, which no other change has.
+    pub id: u64
 }
 
 /// Makes a chunk begin at `line` and gives its place in the list.
@@ -91,9 +93,10 @@ pub fn Doc.replace(mut d: Doc, a: Pos, b: Pos, text: str, was: Pos, glue: bool) 
         d.chunks[k] = put[0]
         let u = d.undo.len() - 1
         d.undo[u].now = now
+        d.undo[u].id = d.rev + 1
     } else {
         let removed = d.splice(a.line, b.line - a.line + 1, put)
-        d.undo.push(Change { at: a.line, removed, put: n, was, now, group: d.group })
+        d.undo.push(Change { at: a.line, removed, put: n, was, now, group: d.group, id: d.rev + 1 })
     }
     d.rev += 1
     now
@@ -121,7 +124,7 @@ fn Doc.turn(mut d: Doc, back: bool) -> Option<Pos> {
         d.low = min(d.low, c.at)
         let removed = d.splice(c.at, c.put, c.removed)
         to = .Some(if back { c.was } else { c.now })
-        let other = Change { at: c.at, removed, put: n, was: c.was, now: c.now, group: c.group }
+        let other = Change { at: c.at, removed, put: n, was: c.was, now: c.now, group: c.group, id: c.id }
         if back { d.redo.push(move other) } else { d.undo.push(move other) }
         d.rev += 1
     }

@@ -1,0 +1,167 @@
+namespace edit
+
+test "left and right go over letters of any size and over line ends" {
+    assert then("a.txt", "ab|c", "left") == "a|bc"
+    assert then("a.txt", "|日é", "right") == "日|é"
+    assert then("a.txt", "日é|", "left left") == "|日é"
+    assert then("a.txt", "a|\nb", "right") == "a\n|b"
+    assert then("a.txt", "a\n|b", "left") == "a|\nb"
+    assert then("a.txt", "|a", "left") == "|a"
+    assert then("a.txt", "a|", "right") == "a|"
+}
+
+test "with Shift a move selects, and without it the selection ends at its near end" {
+    assert then("a.txt", "a|bcd", "S-right S-right") == "a^bc|d"
+    assert then("a.txt", "a^bc|d", "left") == "a|bcd"
+    assert then("a.txt", "a^bc|d", "right") == "abc|d"
+    assert then("a.txt", "a|bc^d", "right") == "abc|d"
+    assert then("a.txt", "a|bc^d", "left") == "a|bcd"
+    assert then("a.txt", "a^bc|d", "S-left S-left") == "a|bcd"
+    assert then("a.txt", "a|b\ncd", "S-down") == "a^b\nc|d"
+    assert then("a.txt", "a|b\ncd", "S-end") == "a^b|\ncd"
+    assert then("a.txt", "a|b\ncd", "C-S-end") == "a^b\ncd|"
+}
+
+test "by words: a word is letters, digits and the low line" {
+    for how in ["C", "A"] {
+        assert then("a.txt", "|one two_3, (é)", "$how-right") == "one| two_3, (é)"
+        assert then("a.txt", "one| two_3, (é)", "$how-right") == "one two_3|, (é)"
+        assert then("a.txt", "one two_3|, (é)", "$how-right") == "one two_3, (é|)"
+        assert then("a.txt", "one two_3|, (é)", "$how-left") == "one |two_3, (é)"
+        assert then("a.txt", "one |two_3, (é)", "$how-left") == "|one two_3, (é)"
+        assert then("a.txt", "one|\ntwo", "$how-right") == "one\n|two"
+        assert then("a.txt", "one\n|two", "$how-left") == "one|\ntwo"
+    }
+    assert then("a.txt", "|one two", "A-f") == "one| two"
+    assert then("a.txt", "one two|", "A-b") == "one |two"
+    assert then("a.txt", "|one two", "C-S-right") == "^one| two"
+}
+
+test "Home goes to the first letter and then to the start, End to the end" {
+    for home in ["home", "W-left"] {
+        assert then("a.txt", "x\n  ab|c", "$home") == "x\n  |abc"
+        assert then("a.txt", "x\n  |abc", "$home") == "x\n|  abc"
+        assert then("a.txt", "x\n|  abc", "$home") == "x\n  |abc"
+    }
+    assert then("a.txt", "a|bc\nd", "end") == "abc|\nd"
+    assert then("a.txt", "a|bc\nd", "W-right") == "abc|\nd"
+}
+
+test "to the start and the end of the text" {
+    for up in ["C-home", "W-up", "C-up"] { assert then("a.txt", "a\nb|\nc", up) == "|a\nb\nc" }
+    for down in ["C-end", "W-down", "C-down"] { assert then("a.txt", "a\nb|\nc", down) == "a\nb\nc|" }
+}
+
+test "up and down keep their column, and at the ends go on to the first and last letter" {
+    assert then("a.txt", "abcd|e\nx\nabcdef", "down") == "abcde\nx|\nabcdef"
+    assert then("a.txt", "abcd|e\nx\nabcdef", "down down") == "abcde\nx\nabcd|ef"
+    // A move to the side sets a new column.
+    assert then("a.txt", "abcd|e\nx\nabcdef", "down left down") == "abcde\nx\n|abcdef"
+    assert then("a.txt", "ab|c\nd", "up") == "|abc\nd"
+    assert then("a.txt", "abc\n|d", "down") == "abc\nd|"
+    // Columns are counted as they are seen: a tab goes to the next stop, a wide letter takes two.
+    assert then("a.txt", "日日|x\nabcdef", "down") == "日日x\nabcd|ef"
+}
+
+test "a page is one row less than what is seen" {
+    let t = "|"
+    for i in 0..60 { t.push("$i\n") }
+    let a = scene("a.txt", t)
+    a.rows = 11
+    let _ = a.play("pgdn")
+    assert a.high() == 10 && a.cur.line == 9
+    let _ = a.play("pgdn pgdn pgup")
+    assert a.cur.line == 18
+    let _ = a.play("S-pgup pgup")
+    assert a.cur.line == 0
+    let _ = a.play("pgup")
+    assert a.cur == Pos {}
+}
+
+test "all is selected, and nothing in an empty text" {
+    assert then("a.txt", "a|b\nc", "C-a") == "^ab\nc|"
+    assert then("a.txt", "|", "C-a") == "|"
+}
+
+fn App.press_at(mut a: App, col: u64, row: u64, mods: u8, now: u64) {
+    let x = col + a.gutter()
+    a.mouse(terminal.MOUSE_PRESS, 0, x, row, mods, now)
+}
+
+test "a click sets the cursor, two take a word, and Shift selects up to it" {
+    let a = scene("a.txt", "|one two\nthree")
+    a.press_at(5, 0, 0, 0)
+    assert picture(a) == "one t|wo\nthree"
+    a.press_at(5, 0, 0, 100_000_000)
+    assert picture(a) == "one ^two|\nthree"
+    // Too late for a double click.
+    a.press_at(5, 0, 0, 900_000_000)
+    assert picture(a) == "one t|wo\nthree"
+    a.press_at(2, 1, terminal.MOD_SHIFT, 5_000_000_000)
+    assert picture(a) == "one t^wo\nth|ree"
+    // Past the end of a line, and below the last one.
+    a.press_at(60, 0, 0, 9_000_000_000)
+    assert picture(a) == "one two|\nthree"
+    a.press_at(60, 15, 0, 19_000_000_000)
+    assert picture(a) == "one two\nthree|"
+}
+
+test "three clicks take the line with its end, and the last line without one" {
+    let a = scene("a.txt", "|one\ntwo")
+    a.press(Pos { line: 0, col: 1 }, 3, false)
+    assert picture(a) == "^one\n|two"
+    a.press(Pos { line: 1, col: 1 }, 3, false)
+    assert picture(a) == "one\n^two|"
+}
+
+test "a drag selects and scrolls at the edges, and other buttons do nothing" {
+    let t = "|"
+    for i in 0..40 { t.push("line $i\n") }
+    let a = scene("a.txt", t)
+    a.rows = 11
+    let x = a.gutter()
+    a.mouse(terminal.MOUSE_PRESS, 2, x + 3, 3, 0, 0)
+    assert a.cur == Pos {}
+    // The bar at the foot is no text.
+    a.mouse(terminal.MOUSE_PRESS, 0, x + 3, 10, 0, 0)
+    assert a.cur == Pos {}
+    a.press_at(1, 2, 0, 0)
+    a.mouse(terminal.MOUSE_DRAG, 0, x + 3, 4, 0, 0)
+    assert a.range() is .Some(r) && r == (Pos { line: 2, col: 1 }, Pos { line: 4, col: 3 })
+    a.mouse(terminal.MOUSE_DRAG, 0, x + 3, 10, 0, 0)
+    assert a.top.line == 1 && a.cur.line == 10
+    a.mouse(terminal.MOUSE_DRAG, 0, x + 3, 0, 0, 0)
+    assert a.top.line == 0 && a.cur.line == 0
+}
+
+test "the wheel moves the view and not the cursor, and stops at both ends" {
+    let t = "|"
+    for i in 0..40 { t.push("line $i\n") }
+    let a = scene("a.rs", t)
+    a.rows = 11
+    a.mouse(terminal.MOUSE_SCROLL_DOWN, 0, 0, 0, 0, 0)
+    assert a.top.line == 3 && a.cur.line == 0
+    a.mouse(terminal.MOUSE_SCROLL_UP, 0, 0, 0, 0, 0)
+    a.mouse(terminal.MOUSE_SCROLL_UP, 0, 0, 0, 0, 0)
+    assert a.top.line == 0
+    for _ in 0..40 { a.mouse(terminal.MOUSE_SCROLL_DOWN, 0, 0, 0, 0, 0) }
+    assert a.top.line == a.doc.lines - 1
+    // To the side only where lines run on.
+    a.mouse(terminal.MOUSE_SCROLL_RIGHT, 0, 0, 0, 0, 0)
+    assert a.left == 6
+    a.mouse(terminal.MOUSE_SCROLL_LEFT, 0, 0, 0, 0, 0)
+    a.mouse(terminal.MOUSE_SCROLL_LEFT, 0, 0, 0, 0, 0)
+    assert a.left == 0
+    let b = scene("a.txt", t)
+    b.mouse(terminal.MOUSE_SCROLL_RIGHT, 0, 0, 0, 0, 0)
+    assert b.wrap && b.left == 0
+}
+
+test "the view goes to the side with the cursor and comes back" {
+    let a = scene("a.rs", "|${"x".repeat(300)}")
+    a.cols = 40
+    let _ = a.play("end")
+    assert a.left > 200 && a.left <= 300 && 300 < a.left + a.wide()
+    let _ = a.play("home")
+    assert a.left == 0
+}

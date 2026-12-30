@@ -31,10 +31,16 @@ pub fn Colours.new(kind: Kind, lang: str) -> Colours {
     Colours { kind, lang: lang.clone(), marks: [k], here: k }
 }
 
+/// What stands after the last point of a name, in small letters.
+pub fn ending(name: str) -> str {
+    let low = std.text.ascii_lower_str(name)
+    match std.bytes.rfind_byte(low, '.') { .Some(p) => low[p + 1..low.len()].clone(), .None => "" }
+}
+
 /// The kind of a file by its name, and the name that `syntax` has for its language.
 pub fn kind_of(name: str) -> (Kind, str) {
     let low = std.text.ascii_lower_str(name)
-    let ext = match std.bytes.rfind_byte(low, '.') { .Some(p) => low[p + 1..low.len()].clone(), .None => "" }
+    let ext = ending(name)
     match ext {
         "json" | "geojson" | "webmanifest" | "ipynb" => (.Json, "json"),
         "jsonl" | "ndjson" | "jsonc" | "json5" | "map" => (.Code, "json"),
@@ -57,14 +63,25 @@ pub fn kind_of(name: str) -> (Kind, str) {
     }
 }
 
-/// What starts a comment in this file, or nothing.
+/// What starts a comment in this file, or nothing when there is no such sign or it is not known: a
+/// wrong one would spoil the file. `syntax` has no name for many languages, so the ending says it.
 pub fn comment_of(name: str, kind: Kind) -> str {
     if !(kind is .Code) { return "" }
+    match ending(name_of(name)) {
+        "go" | "php" | "dart" | "zig" | "scala" | "groovy" | "gradle" | "proto" | "scss" | "less" | "jsonc" | "json5"
+        | "sol" => return "//",
+        "rb" | "pl" | "pm" | "r" | "ex" | "exs" | "nix" | "cmake" | "tf" | "hcl" | "graphql" | "gql" | "ps1" | "fish"
+        | "jl" | "nim" | "tcl" | "awk" | "mk" => return "#",
+        "lua" | "hs" | "elm" | "sql" => return "--",
+        "el" | "lisp" | "clj" | "cljs" | "scm" | "asm" => return ";",
+        "tex" | "sty" | "erl" => return "%",
+        _ => (),
+    }
     let (_, lang) = kind_of(name_of(name))
     match lang {
-        "py" | "bash" | "sh" | "toml" | "yaml" | "yml" | "generic" => "#",
-        "sql" => "--",
+        "py" | "bash" | "sh" | "toml" | "yaml" | "yml" => "#",
         "json" | "diff" => "",
+        "generic" => if ending(name_of(name)) == "" { "#" } else { "" },
         _ => "//",
     }
 }
