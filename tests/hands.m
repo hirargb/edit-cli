@@ -127,7 +127,8 @@ __attribute__((constructor)) static void hands(void) {
     swap(w, @selector(makeKeyWindow), ^(id s) {});
     id show = ^(NSWindow *s, id x) {
         if (win) return;
-        win = s; [s orderBack:nil];
+        // With a locked screen the opening animation stops at 98% of the size, and macOS scales each click with it.
+        win = s; s.animationBehavior = NSWindowAnimationBehaviorNone; [s orderBack:nil];
         printf("window %.1f\n", ms() - began); fflush(stdout);
         [NSNotificationCenter.defaultCenter postNotificationName:NSWindowDidBecomeKeyNotification object:s];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ step(); });

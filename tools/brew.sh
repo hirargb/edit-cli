@@ -53,13 +53,18 @@ if [[ $1 == --try ]]; then
     [[ $CI == true ]] || stop "--try installs a program, so it runs on GitHub only"
     export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
     brew tap-new --no-git try/edit > /dev/null
-    # Only the pack of this Mac is here; the other two sums are never looked at.
-    formula "file://$PWD/out/pack" $(sum out/pack/edit-$version-macos-arm64.tar.gz) ${(l:64::0:)} ${(l:64::0:)} > "$(brew --repository try/edit)/Formula/edit-cli.rb"
+    # Only the pack of this machine is here; the other two sums are never looked at.
+    sums=()
+    for system in $systems; do
+        pack=out/pack/edit-$version-$system.tar.gz
+        if [[ -f $pack ]]; then sums+=$(sum $pack); else sums+=${(l:64::0:)}; fi
+    done
+    formula "file://$PWD/out/pack" $sums > "$(brew --repository try/edit)/Formula/edit-cli.rb"
     # Homebrew 7 loads a formula from outside its own collection only when somebody trusts it.
     if brew trust --help > /dev/null 2>&1; then brew trust --formula try/edit/edit-cli; fi
     brew install --formula try/edit/edit-cli
     [[ "$($(brew --prefix)/bin/edit --version)" == "edit $version" ]] || stop "the installed program does not run"
-    cmp "$(brew --prefix edit-cli)/bin/edit-window" out/edit-window
+    for program in out/edit*; do cmp "$(brew --prefix edit-cli)/bin/${program:t}" $program; done
     print "brew: good"
     exit 0
 fi
