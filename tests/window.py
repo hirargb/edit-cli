@@ -5,6 +5,7 @@ other windows, without taking the keyboard, and with a clipboard of its own.
     python3 -I tests/window.py <program> [folder for pictures]
 """
 import json, os, shutil, subprocess, sys, tempfile, time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,15 +36,23 @@ class Run:
         return r
     def shot(self, name): return f"wait 120\nshot {SHOTS}/{self.name}-{name}.png" if SHOTS else "wait 1"
 
-def has_keyword(png):
-    """Whether a picture holds the violet that words of the language have, dark or light."""
+def colors(png):
+    """How often each color stands in a picture."""
     bmp = png + ".bmp"
     subprocess.run(["sips", "-s", "format", "bmp", png, "--out", bmp], check=True, capture_output=True)
     b = open(bmp, "rb").read(); start = int.from_bytes(b[10:14], "little"); step = int.from_bytes(b[28:30], "little") // 8
-    seen = set(zip(b[start::step], b[start + 1::step], b[start + 2::step]))
-    return any(red > green + 40 and blue > green + 60 for blue, green, red in seen)
+    return Counter(zip(b[start + 2::step], b[start + 1::step], b[start::step]))
 
-def same(got, want): assert got == want, f"got {got[:300]!r}, wanted {want[:300]!r}"
+def has_keyword(png):
+    """Whether a picture holds the violet that words of the language have, dark or light."""
+    return any(red > green + 40 and blue > green + 60 for red, green, blue in colors(png))
+
+def same(got, want):
+    if got == want: return
+    a, b = got.split("\n"), want.split("\n")
+    if len(a) > 8:  # Of a long text, only the lines that differ.
+        a = [(i, x) for i, x in enumerate(a) if i >= len(b) or x != b[i]]; b = [(i, b[i]) for i, _ in a if i < len(b)]
+    raise AssertionError(f"got {a[:6]}, wanted {b[:6]}")
 SAVE = "key 0 c s\nwait 80\n"
 OUT = SAVE + "key 0 c w\nwait 300"
 
@@ -54,6 +63,15 @@ def types_saves_and_closes(t):
     same(t.read("a.txt"), "Hi, xone\n"); same(str(r.returncode), "0")
     assert "active 0" in r.stdout, "it took the front"
     assert "title a.txt\n" in r.stdout and "title a.txt, not saved" in r.stdout, r.stdout
+
+@test
+def shows_its_logo_in_the_dock(t):
+    logo = os.path.join(t.dir, "logo.png")
+    t.go(f"logo {logo}\nkey 0 c w\nwait 300", t.file("a.txt", "one\n"))
+    seen = colors(logo)
+    blue = sum(n for (r, g, b), n in seen.items() if b > 230 and 90 < r < 160 and 150 < g < 200)
+    white = sum(n for (r, g, b), n in seen.items() if min(r, g, b) > 225)
+    assert 300 < blue < 900 and white > 900, f"{blue} blue and {white} white points"
 
 @test
 def close_asks_and_saves(t):
@@ -167,11 +185,11 @@ def sorts_and_filters_a_table(t):
     head = "down 225 39\nup 225 39\nwait 60\n"
     t.go(head + t.shot("up") + "\n" + head + t.shot("down") + "\ntype X\nkey 0 c u\ntype town 3\nwait 60\n" + t.shot("filter")
          + "\nkey 0 - enter\ntype Y\nkey 0 - esc\n" + OUT, f)
-    got = t.read("a.csv").split("\n")[1:-1]
+    got = t.read("a.csv").split("\n")
     by = sorted(range(89), key=lambda i: -int(rows[i].split(",")[2]))
     first = next(i for i in by if "Town 3" in rows[i])
     want = list(rows); want[by[0]] = "X" + want[by[0]]; want[first] = "Y" + want[first]
-    same("\n".join(got), "\n".join(want))
+    same("\n".join(got), "\n".join(["name,city,amount", *want, ""]))
 
 PAGE = """# A page to read
 
@@ -265,8 +283,7 @@ def opens_another_file_in_its_own_window(t):
 @test
 def notices_a_change_on_the_disk(t):
     f = t.file("a.txt", "one\n")
-    p = subprocess.Popen(["/bin/sh", "-c", f"sleep 1.6; printf 'two\\n' > '{f}'"])
-    t.go("wait 2600\ntype X\nkey 0 c s\n" + t.shot("changed") + "\nkey 0 - esc\nkey 0 c w\nwait 60\ntype y\nwait 300", f); p.wait()
+    t.go(f"put {f} two\ntype X\nkey 0 c s\n" + t.shot("changed") + "\nkey 0 - esc\nkey 0 c w\nwait 60\ntype y\nwait 300", f)
     same(t.read("a.txt"), "two\n")
 
 @test

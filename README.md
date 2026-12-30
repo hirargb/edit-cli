@@ -1,3 +1,7 @@
+<p align="center">
+  <img alt="The logo of edit: a white letter e beside a blue cursor" src="docs/images/logo-v1.png" width="128">
+</p>
+
 <h1 align="center">edit</h1>
 
 <p align="center">

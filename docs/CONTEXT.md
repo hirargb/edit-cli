@@ -16,6 +16,7 @@ All of this is from 29 and 30 December 2026.
 - Linux builds for x64 and arm64.
 - Documents in short, plain English that tell the reader what to do.
 - More tests before 0.5.0 goes out, and ready Linux downloads so nobody has to build it.
+- A logo. macOS showed its picture for a command, with "exec" on it, for our window.
 
 ## Rules
 
@@ -36,6 +37,7 @@ All of this is from 29 and 30 December 2026.
 - **A comment key without a known sign does nothing.** A wrong sign breaks the file, and Blood's color library doesn't know every language, so `comment_of` goes by the file ending.
 - **The signals are watched before the file is read.** On Linux a thread that already runs would still end the program and lose the text.
 - **A read-only file is refused,** even though swapping in a new file would work.
+- **The window draws its logo in code and hands it to the Dock,** because a program without a bundle has no icon. The name below it is still the file name, `edit-window`. Only a real app bundle could change that, and an install would then be a folder.
 - **Homebrew reads the formula from this repository.** A separate tap would need a token that can write to it.
 - **0.4.0 was built and published from a Mac by hand,** because GitHub had no free Mac. Its tag wasn't on `main` yet, so its release run is red. Later versions go through `tools/release.sh`.
 
