@@ -5,6 +5,8 @@ import os,sys,pty,time,select,struct,fcntl,termios,signal,tempfile,shutil,json,s
 E=[a.split() for a in sys.argv[1:]]
 for c in E:  # the measure works in a folder of its own
     if os.path.exists(c[0]): c[0]=os.path.abspath(c[0])
+    # Without -t it would open a window for each round.
+    if os.path.basename(c[0]).startswith('edit') and '-t' not in c: c.insert(1,'-t')
 D=tempfile.mkdtemp(prefix='edit-speed-'); os.chdir(D)
 def run(cmd,mark,keys=(),limit=20):
     r,w=os.pipe(); pid,fd=pty.fork()

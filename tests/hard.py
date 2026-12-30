@@ -149,8 +149,13 @@ def text_is_kept_when_the_program_is_told_to_end(c):
 @test
 def a_large_text_is_kept_too(c):
     # Many threads have read this one, and a signal may reach any of them.
-    b = b"words of a line\n" * 1_500_000; c.write("a.txt", b); t = c.start("a.txt"); c.sees(t, "words of a line"); t.send("X")
-    after(c, t, signal.SIGTERM); same(c.read("a.txt.unsaved"), b"X" + b)
+    b = b"words of a line\n" * 1_500_000
+    for name, end in (("a.txt", lambda t: os.kill(t.pid, signal.SIGTERM)), ("b.txt", lambda t: os.close(t.fd))):
+        c.write(name, b); t = c.start(name); c.sees(t, "words of a line"); t.send("X"); end(t)
+        until = time.time() + 8; kept = c.path(name + ".unsaved")
+        while time.time() < until and not (os.path.exists(kept) and os.path.getsize(kept) == len(b) + 1): time.sleep(0.02)
+        assert os.path.exists(kept), f"{name} is lost"
+        same(c.read(name + ".unsaved"), b"X" + b); os.waitpid(t.pid, 0); c.open.remove(t)
 
 @test
 def no_file_is_left_when_nothing_was_unsaved(c):
