@@ -191,3 +191,39 @@ test "Tab goes through the cells and stays in the last one" {
     // A comma in quotes ends no cell.
     assert then("a.csv", "|\"x,y\",b", "tab") == "\"x,y\",^b|"
 }
+
+test "after 10,000 matches they are no longer counted, but still found" {
+    let a = scene("a.txt", "|${"x\n".repeat(12000)}")
+    let _ = a.play("C-f x")
+    assert a.note == "10,000 matches or more" && a.cur == Pos { line: 0, col: 1 }
+    let _ = a.play("esc")
+    a.go(Pos { line: 11500, col: 0 }, false)
+    let _ = a.play("C-n")
+    assert a.cur == Pos { line: 11500, col: 1 }
+    let _ = a.play("C-p")
+    assert a.cur == Pos { line: 11499, col: 1 }
+    // One less than that is counted to the end.
+    let b = scene("a.txt", "|${"x\n".repeat(9999)}")
+    let _ = b.play("C-f x C-p")
+    assert b.note == "Match 9999 of 9999, round the end"
+}
+
+test "Cmd G goes on with a search in the window, and Ctrl G always asks for a line" {
+    let a = scene("a.txt", "|x\nx\nx")
+    a.window = true
+    let _ = a.play("W-g")
+    assert a.mode is .Line
+    let _ = a.play("esc")
+    a.query = "x"
+    let _ = a.play("W-g W-g")
+    assert a.mode is .Edit && a.cur.line == 1
+    let _ = a.play("S-W-g")
+    assert a.cur.line == 0
+    let _ = a.play("C-g")
+    assert a.mode is .Line
+    // In the terminal a search changes nothing of it.
+    let b = scene("a.txt", "|x\nx")
+    b.query = "x"
+    let _ = b.play("C-g")
+    assert b.mode is .Line
+}

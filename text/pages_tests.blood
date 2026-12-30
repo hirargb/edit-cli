@@ -1,0 +1,77 @@
+/// More of what a page of Markdown can hold, as CommonMark has it.
+namespace edit
+
+fn blocks(s: str) -> str {
+    let d = Doc.new(s.clone())
+    let out: Vec<str> = []
+    for b in blocks_of(d) {
+        let t = match b.kind {
+            .Heading { level } => "h$level ${block_text(d, b)}", .Text => "p ${block_text(d, b)}", .Rule => "rule",
+            .Code { .. } => "code ${b.from}..${b.to}", .Table { .. } => "table ${b.from}..${b.to}",
+        }
+        out.push("${">".repeat(b.quotes.to_u64())}${"-".repeat(b.lists.to_u64())}${t.replace("\n", "/")}")
+    }
+    std.text.join(out, " | ")
+}
+
+fn words(s: str) -> str {
+    let out = ""
+    for r in runs_of(s) {
+        let k = r.style
+        let sign = if k.strong && k.slanted { "*_" } else if k.strong { "*" } else if k.slanted { "_" }
+            else if k.code { "`" } else if k.link { "@" } else { "" }
+        out.push("$sign{${r.text}}")
+    }
+    out
+}
+
+test "a paragraph ends at a table, a list, a quote, code and a heading" {
+    assert blocks("x\na | b\n---|---\n1 | 2\n") == "p x | table 1..4"
+    assert blocks("x\n- a\n") == "p x | -p a" && blocks("x\n> a\n") == "p x | >p a"
+    assert blocks("x\n```\na\n```\n") == "p x | code 2..3" && blocks("x\n# a\n") == "p x | h1 a"
+    // Four blanks start code only after an empty line.
+    assert blocks("x\n    a\n") == "p x/a" && blocks("x\n\n    a\n") == "p x | code 2..3"
+}
+
+test "what stands below an item belongs to it as far as it is set in" {
+    assert blocks("- a\n\n  b\n") == "-p a | -p b" && blocks("- a\n\n b\n") == "-p a | p b"
+    // An item that starts far to the right, or with nothing, has its text one column after the sign.
+    assert blocks("-     a\n\n  b\n") == "-p a | -p b"
+    assert blocks("-\n  a\n") == "-p  | -p a"
+    assert blocks("10. a\n\n    b\n\n   c\n") == "-p a | -p b | p c"
+    assert blocks("- - a\n") == "--p a" && blocks("- # a\n") == "-h1 a"
+    assert blocks("- a\n\n> b\n") == "-p a | >p b"
+}
+
+test "headings with signs at their end, and lines that only look like headings" {
+    assert blocks("# a #\n## b ##  \n# c#\n# #\n") == "h1 a | h2 b | h1 c# | h1 "
+    assert blocks("a\n== =\n") == "p a/== =" && blocks("===\n") == "p ===" && blocks("a\n\n===\n") == "p a | p ==="
+}
+
+test "rules need three signs of one kind" {
+    for s in ["---", "***", "___", " - - -", "-----"] { assert blocks(s) == "rule" }
+    for s in ["--", "**", "-*-", "- - a", "__"] { assert blocks(s) != "rule" }
+}
+
+test "a table needs a line of dashes with a bar under its names" {
+    for s in ["a|b\n---\n", "a|b\n|\n", "a|b\n-x|-\n", "a\n-|-\n", "a|b\n"] { assert !blocks(s).contains("table") }
+    for s in ["a|b\n-|-\n", "|a|\n|-|\n", "a|b\n :-: | -: \n"] { assert blocks(s) == "table 0..2" }
+}
+
+test "a sign after a blank does not end a style, and one before a blank does not start it" {
+    assert words("*a * b*") == "_{a * b}" && words("**a ** b**") == "*{a ** b}"
+    assert words("* a*") == "{* a*}" && words("a* b*") == "{a* b*}"
+    assert words("_a_b_") == "_{a_b}" && words("*a*b") == "_{a}{b}" && words("_a_b") == "{_a_b}"
+    assert words("a `*` *b*") == "{a }`{*}{ }_{b}"
+    assert words("*a \\* b*") == "_{a * b}"
+}
+
+test "the end of a style is looked for only so far" {
+    let near = "x".repeat(3000)
+    let far = "x".repeat(5000)
+    assert words("*$near*") == "_{$near}" && words("*$far*") == "{*$far*}"
+}
+
+test "a number between angle signs is not a tag" {
+    assert words("a <1> b") == "{a <1> b}" && words("a <-> b") == "{a <-> b}" && words("a <i>b</i>") == "{a b}"
+}

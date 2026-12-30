@@ -87,6 +87,7 @@ test "the sign of the sorted column stands after its name" {
         assert a.sign_at() is .Some(s) && s.1 == "\u{2193}" && a.order.rows == [1, 2]
         a.sort_by(0); a.arrange()
         assert a.sign_at() == .Some((4, "\u{2191}")) && a.order.rows == [2, 1]
+        assert a.line_at(99) == 1 && scene("a.txt", "a\nb").line_at(99) == 1
         assert a.row_at(2) == 1 && a.line_at(1) == 2 && a.line_at(0) == 0
     }
 }
