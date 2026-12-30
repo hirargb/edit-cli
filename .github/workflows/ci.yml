@@ -121,6 +121,11 @@ jobs:
       - name: Pack
         run: tools/pack.sh
 
+      # GitHub's x64 image has Homebrew, but not in the PATH. The arm64 image has none.
+      - name: Install with Homebrew
+        if: ${{ matrix.system == 'x64' }}
+        run: PATH="/home/linuxbrew/.linuxbrew/bin:$PATH" tools/brew.sh --try
+
       - name: Hand over
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

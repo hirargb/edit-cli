@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-3b3f46"></a>
-  <a href="#quickstart"><img alt="macOS on Apple silicon" src="https://img.shields.io/badge/platform-macOS_(Apple_silicon)-3b3f46"></a>
+  <a href="#quickstart"><img alt="macOS and Linux" src="https://img.shields.io/badge/platform-macOS_%7C_Linux-3b3f46"></a>
   <a href="https://blood-lang.org"><img alt="Written in Blood" src="https://img.shields.io/badge/written_in-Blood-b3202c"></a>
   <a href="https://github.com/hirargb/edit-cli/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/hirargb/edit-cli/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
@@ -31,7 +31,7 @@
 
 ## Quickstart
 
-You need a Mac with Apple silicon and macOS 15 or later.
+On a Mac you need Apple silicon and macOS 15 or later. On Linux, x64 and arm64 both work, and the program is one file that needs nothing else.
 
 **Homebrew**
 
@@ -43,16 +43,25 @@ brew install edit-cli
 
 Homebrew 7 wants the `trust` line for any formula outside its own collection.
 
-**Without Homebrew**
+**Mac, without Homebrew**
 
 ```sh
-curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.4.0/edit-0.4.0-macos-arm64.tar.gz | tar -xz
-mkdir -p ~/.local/bin && cp edit-0.4.0-macos-arm64/edit* ~/.local/bin/
+curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.5.0/edit-0.5.0-macos-arm64.tar.gz | tar -xz
+mkdir -p ~/.local/bin && cp edit-0.5.0-macos-arm64/edit* ~/.local/bin/
 ```
 
-If your shell can't find `edit` after that, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new terminal.
+**Linux, without Homebrew**
 
-Open a file. You get a window, and your terminal stays free:
+```sh
+curl -fL https://github.com/hirargb/edit-cli/releases/download/v0.5.0/edit-0.5.0-linux-x64.tar.gz | tar -xz
+mkdir -p ~/.local/bin && cp edit-0.5.0-linux-x64/edit ~/.local/bin/
+```
+
+On an ARM machine, write `arm64` instead of `x64`.
+
+If your shell can't find `edit` after that, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` or `~/.bashrc` and open a new terminal.
+
+Open a file. On a Mac you get a window, and your terminal stays free:
 
 ```sh
 edit notes.md
@@ -66,7 +75,7 @@ edit -t notes.md
 
 That's it. There's nothing to configure.
 
-On Linux, `edit` runs in the terminal. For now you [build it yourself](#build-from-source).
+On Linux, `edit` always stays in the terminal, so you can leave out `-t`.
 
 ## What it's for
 

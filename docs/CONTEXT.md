@@ -69,6 +69,7 @@ All of this is from 29 and 30 December 2026.
 - Attach a sampler after the first frame. During the start it stops the program in the loader.
 - macOS redraws a covered window about once a second, so test pictures come from the last frame we drew.
 - The window library counts clicks by the time they reach the window, 400 ms at most. A test sends a triple click with `clicks`, all in one step, or a slow computer splits it.
+- On a locked screen macOS stops the opening animation of a window at 98% of its size and scales every click with it. `tests/hands.m` turns the animation off.
 - A window in a test takes the keyboard from whoever is typing. `tests/hands.m` keeps it in the background and gives it its own clipboard.
 
 ## Not tested

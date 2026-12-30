@@ -58,4 +58,4 @@ By contributing you agree that your work is released under the [MIT license](LIC
 1. Set the version in `package.blood`, `window/package.blood` and `shell/main.blood`, and merge that.
 2. Run `tools/release.sh --rehearse`. GitHub builds, tests and packs everything but publishes nothing.
 3. Run `tools/release.sh`. It checks that `main` is ready, asks you to type the version and pushes the tag. GitHub does the rest.
-4. Once the release is up, run `tools/brew.sh`. It updates the Homebrew formula. Change the version in the README's download command and merge both.
+4. Once the release is up, run `tools/brew.sh`. It updates the Homebrew formula. Change the version in the README's download commands for Mac and Linux, and merge it all.
